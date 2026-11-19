@@ -21,6 +21,7 @@
   home-manager,
   system,
   ambxst,
+  axctl,
   delta,
   grayboard,
 }:
@@ -110,28 +111,29 @@ let
       });
     };
 
-  # torch 2.13.0 doesn't compile against the aotriton 0.11.x that nixpkgs
-  # unstable pins (its pre-0.12 code paths are broken: undeclared `cookie`
-  # identifier in aotriton_adapter.h and attn_options::deterministic, which
-  # only exists in aotriton >= 0.12). Only ROCm builds compile these files,
-  # so CUDA/CPU hosts are unaffected. Drop when nixpkgs ships aotriton >= 0.12
-  # or a fixed torch.
-  # The patch goes through builtins.path so only the FILE is copied to the
-  # store, content-addressed. A plain path literal (or "${root}/...") makes
-  # the derivation depend on a full flake-source snapshot, so every dotfiles
-  # edit recompiled torch from source.
-  torchAotritonPatch = builtins.path {
-    path = ../patches/torch-2.13-aotriton-0.11.patch;
-    name = "torch-2.13-aotriton-0.11.patch";
-  };
-  torchAotritonOverlay = _final: prev: {
-    pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
-      (_pyFinal: pyPrev: {
-        torch = pyPrev.torch.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ torchAotritonPatch ];
-        });
-      })
-    ];
+  # aotriton 0.12b's flash kernels use `tensor[None, :]` indexing on a
+  # scalar that composed_offs_1d returns for zero-sized head-dimension slices;
+  # Triton 3.9 (python3Packages.triton 3.8.0 -> 3.9.0, 2026-11-11) rejects
+  # indexing rank-0 tensors, so the aotriton build dies compiling its shipped
+  # kernels. Backport of upstream aotriton ab24ced8 (merged in 0.15b, rewritten
+  # to the tritonsrc/ path 0.12b uses). Matches nixpkgs PR #589629 — drop this
+  # overlay when that lands on the pinned nixpkgs rev.
+  aotritonTriton39Overlay = _final: prev: {
+    rocmPackages = prev.rocmPackages // {
+      aotriton = prev.rocmPackages.aotriton.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [
+          (prev.fetchpatch2 {
+            name = "triton-3.9-composed-tensors.patch";
+            url = "https://github.com/ROCm/aotriton/commit/ab24ced82e999dfaf05dfee46f6da50ca2c0561f.patch?full_index=1";
+            hash = "sha256-t4wwbEuuM0RPpyIvY3QaQAXHkCbSXA41tx0SxVgjn9o=";
+            postFetch = ''
+              substituteInPlace $out \
+                --replace-fail 'modules/flash/kernel/composed_tensors.py' 'tritonsrc/composed_tensors.py'
+            '';
+          })
+        ];
+      });
+    };
   };
 
   # ROCm 7.2.3's hip/amd_detail/host_defines.h does `#define __noinline__
@@ -210,10 +212,10 @@ in
       extraSpecialArgs ? { },
     }:
     nixpkgs.lib.nixosSystem {
-      specialArgs = { inherit ambxst; } // extraSpecialArgs;
+      specialArgs = { inherit ambxst axctl; } // extraSpecialArgs;
       modules = [
         { nixpkgs.hostPlatform = system; }
-        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay torchAotritonOverlay torchGcc16KinetoOverlay ]; }
+        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay aotritonTriton39Overlay torchGcc16KinetoOverlay ]; }
         "${root}/hosts/${hostname}/default.nix"
         googleCloudSdkModule
         nixLdModule
