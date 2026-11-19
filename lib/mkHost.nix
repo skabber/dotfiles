@@ -136,6 +136,16 @@ let
     };
   };
 
+  # espup 0.19.0 grew an aws-lc-sys dependency, and the cargo setup hook
+  # forces AWS_LC_SYS_USE_SYSTEM=1, so the build needs system aws-lc in
+  # buildInputs — missing in the pinned rev (master added it; same version).
+  # Drop once nixos-unstable ships the fixed espup package.
+  espupOverlay = _final: prev: {
+    espup = prev.espup.overrideAttrs (old: {
+      buildInputs = (old.buildInputs or [ ]) ++ [ prev.aws-lc ];
+    });
+  };
+
   # ROCm 7.2.3's hip/amd_detail/host_defines.h does `#define __noinline__
   # __attribute__((noinline))`, which collides with libstdc++ 16.2's new
   # [[__gnu__::__noinline__]] attribute in <format>/<chrono_io>/<string>/
@@ -215,7 +225,7 @@ in
       specialArgs = { inherit ambxst axctl; } // extraSpecialArgs;
       modules = [
         { nixpkgs.hostPlatform = system; }
-        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay aotritonTriton39Overlay torchGcc16KinetoOverlay ]; }
+        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay aotritonTriton39Overlay torchGcc16KinetoOverlay ]; }
         "${root}/hosts/${hostname}/default.nix"
         googleCloudSdkModule
         nixLdModule
