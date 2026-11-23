@@ -67,7 +67,9 @@ let
     '';
 
     postInstall = ''
-      install -Dm755 scripts/ble-notify-helper.py $out/bin/ble-notify-helper.py
+      # Raw script (not a $out/bin wrapper): the daemon spawns it as
+      # `python3 <script>` from PATH, reached via IMMUROK_HELPER_DIR.
+      install -Dm755 scripts/ble-notify-helper.py $out/share/immurok/ble-notify-helper.py
       install -Dm755 scripts/immurok-auth-dialog $out/bin/immurok-auth-dialog
       install -Dm755 scripts/immurok-pam-helper $out/bin/immurok-pam-helper
 
@@ -173,6 +175,10 @@ in
       serviceConfig = {
         Type = "simple";
         ExecStart = "${getExe' cfg.package "immurok-daemon"} ${optionalString cfg.debug "--debug"}";
+        Environment = [
+          "IMMUROK_HELPER_DIR=${cfg.package}/share/immurok"
+          "PATH=${pythonEnv}/bin:${cfg.package}/bin:/run/current-system/sw/bin"
+        ];
         User = "immurok";
         Group = "immurok";
         RuntimeDirectory = "immurok";
