@@ -45,6 +45,7 @@ let
     cargoHash = "sha256-iohheKYsPlw+LuZVz+900Adbr22RM4/Yqtn6K2d3oSA=";
 
     nativeBuildInputs = with pkgs; [
+      gobject-introspection
       pkg-config
       wrapGAppsHook4
     ];
@@ -56,6 +57,14 @@ let
       libadwaita
       pam
     ];
+
+    # gobject-introspection's setup hook populates the build-env
+    # GI_TYPELIB_PATH from buildInputs, and wrapGAppsHook prefixes it into
+    # every wrapped program. Without it, PyGObject (immurok-auth-dialog)
+    # only works where the NixOS session exports GI_TYPELIB_PATH — systemd
+    # --user units (the session agent spawning the dialog) do not, and the
+    # dialog dies with "Namespace Gtk not available", which the daemon
+    # reads as a user cancel.
 
     doCheck = false;
 
