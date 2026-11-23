@@ -208,6 +208,7 @@ in
     systemd.user.services.immurok-session-agent = {
       description = "immurok session agent (dialogs, notifications, ssh takeover)";
       wantedBy = [ "default.target" ];
+      unitConfig.ConditionUser = [ "!sddm" "!gdm" ];
       serviceConfig = {
         ExecStart = "${getExe' cfg.package "immurok-session-agent"}";
         Environment = [ "PATH=${cfg.package}/bin:/run/current-system/sw/bin" ];
