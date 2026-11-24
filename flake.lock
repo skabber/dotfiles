@@ -152,14 +152,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1795107759,
-        "narHash": "sha256-UuBuDOKBq5olAPcTml8G+/sNXPuciF7xldUn1g/wcY4=",
-        "path": "/home/jay/Projects/grayboard",
-        "type": "path"
+        "lastModified": 1794459200,
+        "narHash": "sha256-cSYEqElGU3loAagTEHarPlrSr+QZ+Yf4fwKWCAvgpj4=",
+        "ref": "refs/heads/feat/nix-packaging",
+        "rev": "b7c66d55d2b62518a9d9b62eb7b980b50f8795bf",
+        "revCount": 1025,
+        "type": "git",
+        "url": "file:/home/jay/Projects/grayboard"
       },
       "original": {
-        "path": "/home/jay/Projects/grayboard",
-        "type": "path"
+        "type": "git",
+        "url": "file:/home/jay/Projects/grayboard"
       }
     },
     "gtk-flash": {

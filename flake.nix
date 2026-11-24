@@ -65,7 +65,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     grayboard = {
-      url = "path:/home/jay/Projects/grayboard";
+      url = "git+file:/home/jay/Projects/grayboard";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
