@@ -57,17 +57,24 @@
   # capture it before the sufficient rule short-circuits the stack). Swipe by
   # logging in with an empty password; a typo pays one fprintd timeout before
   # the retry. TTY logins stay password-only.
+  # immurok (hosts with the module enabled) takes the swipe slot ahead of
+  # fprintd: empty-password submit → device blinks 30s → touch to log in.
+  # timeout=30 matches the firmware gate; the module fails fast (falls
+  # through to password) when the daemon is unreachable at boot.
   security.pam.services.login.fprintAuth = false;
-  security.pam.services.sddm.text = lib.mkForce ''
+  security.pam.services.sddm.text = lib.mkForce (''
     auth      optional    ${pkgs.pam}/lib/security/pam_unix.so likeauth nullok
     auth      optional    ${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so
     auth      sufficient  ${pkgs.pam}/lib/security/pam_unix.so likeauth nullok try_first_pass
+  '' + lib.optionalString (config.services ? immurok && config.services.immurok.enable) ''
+    auth      sufficient  ${config.services.immurok.package}/lib/security/pam_immurok.so timeout=30
+  '' + ''
     auth      sufficient  ${pkgs.fprintd}/lib/security/pam_fprintd.so
     auth      required    ${pkgs.pam}/lib/security/pam_deny.so
     account   include     login
     password  substack    login
     session   include     login
-  '';
+  '');
 
   services.desktopManager.gnome.enable = true;
   services.desktopManager.cosmic.enable = true;
