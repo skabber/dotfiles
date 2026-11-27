@@ -35,11 +35,11 @@ buildFHSEnv {
     libdrm
     wayland
     libxi
-    xorg.libX11
-    xorg.libxcb
-    xorg.libXext
-    xorg.libXfixes
-    xorg.libXrender
+    libx11
+    libxcb
+    libxext
+    libxfixes
+    libxrender
     xkeyboard-config
     fontconfig
     freetype
