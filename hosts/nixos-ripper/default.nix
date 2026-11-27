@@ -13,6 +13,7 @@
     ../../modules/services/nixnews.nix
     ../../modules/services/flatpak.nix
     ../../modules/services/crucial-x8.nix
+    ../../modules/services/immurok.nix
     ../../modules/services/moss-transcribe.nix
     ../../modules/services/minidlna.nix
     ../../modules/services/service-panel.nix
@@ -83,7 +84,35 @@
 
   # U2F and Yubikey auth
   services.pcscd.enable = true;
-  services.udev.packages = [ pkgs.yubikey-personalization pkgs.via ];
+  services.udev.packages = [
+    pkgs.yubikey-personalization
+    pkgs.via
+    # Zuuned (Zune media manager): needs these exact rule bytes installed as
+    # BOTH 68-zuuned.rules and 72-zuuned.rules. 68 runs before 69-libmtp
+    # (suppresses the MTP probe), 72 reapplies the exclusions after generic
+    # rules; both run before 73-seat-late so TAG+="uaccess" turns into a
+    # logind ACL. extraRules won't work: it lands at 99-local.rules, too late.
+    (pkgs.runCommand "zuuned-udev-rules" { } ''
+      mkdir -p $out/etc/udev/rules.d
+      cat > $out/etc/udev/rules.d/68-zuuned.rules <<'EOF'
+      # Zuuned: exclusive media-manager access for the active desktop user.
+      # Install these same bytes as BOTH 68-zuuned.rules and 72-zuuned.rules.
+      # 68 suppresses libmtp's 69 probe; 72 reapplies exclusions after generic rules.
+      # Both run before systemd's 73-seat-late ACL setup. ENV does not support :=.
+      # Install into /etc/udev/rules.d or /usr/lib/udev/rules.d, reload, then replug.
+
+      ACTION=="remove", GOTO="zuuned_end"
+      SUBSYSTEM!="usb", GOTO="zuuned_end"
+      ENV{DEVTYPE}!="usb_device", GOTO="zuuned_end"
+
+      # Zune 4/8/16/30/80/120 and Zune HD; never change unrelated USB devices.
+      ATTR{idVendor}=="045e", ATTR{idProduct}=="0710|063e", TAG+="uaccess", ENV{MTP_NO_PROBE}="1", ENV{ID_MTP_DEVICE}="", ENV{ID_GPHOTO2}="", ENV{ID_GPHOTO}=""
+
+      LABEL="zuuned_end"
+      EOF
+      cp $out/etc/udev/rules.d/68-zuuned.rules $out/etc/udev/rules.d/72-zuuned.rules
+    '')
+  ];
 
   security.pam.services = {
     login.u2fAuth = true;
@@ -151,6 +180,9 @@
       }
     ];
   };
+
+  # immurok BLE fingerprint auth (sudo / polkit prompts)
+  services.immurok.enable = true;
 
   # Service toggles
   ollama.enable = true;

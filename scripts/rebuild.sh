@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Re-exec under a logind inhibitor so laptops don't idle-suspend or
+# lid-suspend mid-build; the inhibitor is released when the script exits.
+if [ -z "${REBUILD_INHIBITED:-}" ] && command -v systemd-inhibit >/dev/null 2>&1; then
+  exec systemd-inhibit --what=sleep:handle-lid-switch --mode=block \
+    --why="nixos rebuild" env REBUILD_INHIBITED=1 "$0" "$@"
+fi
+
 UPGRADE=false
 HOST=""
 

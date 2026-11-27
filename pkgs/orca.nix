@@ -13,10 +13,10 @@
   copyDesktopItems,
 }:
 let
-  version = "1.4.245";
+  version = "1.4.266";
   src = fetchurl {
     url = "https://github.com/stablyai/orca/releases/download/v${version}/orca-linux.AppImage";
-    hash = "sha256-uNwzG8ck3gTasysc79OWlUANoVpTAiBUuXaC7a0f+dg=";
+    hash = "sha256-C/xSvDykAe6P0sMswwlK/iaWrr3EhuEN5/UXIiwmYUU=";
   };
 
   bin = writeShellScriptBin "orca" ''

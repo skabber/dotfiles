@@ -50,7 +50,15 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     ambxst = {
-      url = "github:Axenide/Ambxst";
+      url = "github:Axenide/Ambxst/1.4.1";
+    };
+    # Source-only input for the axctl vendorHash fix in modules/desktop.nix.
+    # ambxst 1.4.1's pinned axctl flake ships a stale vendorHash (go.mod
+    # changed in Axenide/axctl@b7b35e2 without a hash bump). Drop when
+    # upstream fixes the hash.
+    axctl = {
+      url = "github:Axenide/axctl/982538d5f2257adeaf17880b7a7309c057f868e7";
+      flake = false;
     };
     delta = {
       url = "github:zed-industries/delta-nix";
@@ -75,6 +83,7 @@
       gtk-flash,
       pain,
       ambxst,
+      axctl,
       delta,
       grayboard,
       ...
@@ -87,7 +96,7 @@
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
 
       inherit (import ./lib/mkHost.nix {
-        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard;
+        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst axctl delta grayboard;
       }) mkHost;
     in
     {

@@ -18,10 +18,10 @@
   copyDesktopItems,
 }:
 let
-  version = "3.16.3";
+  version = "4.0.0";
   src = fetchurl {
     url = "https://cdn-zcode.z.ai/zcode/electron/releases/${version}/linux-x64/ZCode-${version}-linux-x64.AppImage";
-    hash = "sha256-SdAHZHuDHuUiDuNNCX4Dj7iaLfLGhrl6o7awLn0KC6I=";
+    hash = "sha256-LO3F/O7h/8x0sAzKKSv6hlIs9yAbqLyT0MVQC2/vzEc=";
   };
 
   bin = writeShellScriptBin "zcode" ''
