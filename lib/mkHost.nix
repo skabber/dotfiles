@@ -111,31 +111,6 @@ let
       });
     };
 
-  # aotriton 0.12b's flash kernels use `tensor[None, :]` indexing on a
-  # scalar that composed_offs_1d returns for zero-sized head-dimension slices;
-  # Triton 3.9 (python3Packages.triton 3.8.0 -> 3.9.0, 2026-11-11) rejects
-  # indexing rank-0 tensors, so the aotriton build dies compiling its shipped
-  # kernels. Backport of upstream aotriton ab24ced8 (merged in 0.15b, rewritten
-  # to the tritonsrc/ path 0.12b uses). Matches nixpkgs PR #589629 — drop this
-  # overlay when that lands on the pinned nixpkgs rev.
-  aotritonTriton39Overlay = _final: prev: {
-    rocmPackages = prev.rocmPackages // {
-      aotriton = prev.rocmPackages.aotriton.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [
-          (prev.fetchpatch2 {
-            name = "triton-3.9-composed-tensors.patch";
-            url = "https://github.com/ROCm/aotriton/commit/ab24ced82e999dfaf05dfee46f6da50ca2c0561f.patch?full_index=1";
-            hash = "sha256-t4wwbEuuM0RPpyIvY3QaQAXHkCbSXA41tx0SxVgjn9o=";
-            postFetch = ''
-              substituteInPlace $out \
-                --replace-fail 'modules/flash/kernel/composed_tensors.py' 'tritonsrc/composed_tensors.py'
-            '';
-          })
-        ];
-      });
-    };
-  };
-
   # espup 0.19.0 grew an aws-lc-sys dependency, and the cargo setup hook
   # forces AWS_LC_SYS_USE_SYSTEM=1, so the build needs system aws-lc in
   # buildInputs — missing in the pinned rev (master added it; same version).
@@ -225,7 +200,7 @@ in
       specialArgs = { inherit ambxst axctl; } // extraSpecialArgs;
       modules = [
         { nixpkgs.hostPlatform = system; }
-        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay aotritonTriton39Overlay torchGcc16KinetoOverlay ]; }
+        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay torchGcc16KinetoOverlay ]; }
         "${root}/hosts/${hostname}/default.nix"
         googleCloudSdkModule
         nixLdModule

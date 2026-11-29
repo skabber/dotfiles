@@ -72,6 +72,9 @@
     "ttm.pages_limit=23068672"
     "button.lid_init_state=open"
     "resume=UUID=e04ba30f-d12b-46a9-9a10-de2e44f627a8"  # swap partition, for hibernate
+    # AX210 gets stuck in D3cold after s2idle (root port link retrain fails);
+    # keep PCIe port power management off so the link survives suspend
+    "pcie_port_pm=off"
   ];
 
   # Magic SysRq for recovery from GPU/sleep lockups (Alt+SysRq+REISUB)
