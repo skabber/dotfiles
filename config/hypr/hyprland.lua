@@ -70,8 +70,10 @@ hl.on("hyprland.start", function()
     )
     -- bare session: nothing activates graphical-session.target, and the portal
     -- refuses to start without it (Requisite=), breaking window/screen sharing
-    -- in Chrome and friends (drop-in in modules/desktop.nix makes this startable)
-    hl.exec_cmd("systemctl --user start graphical-session.target")
+    -- in Chrome and friends. The target only starts as a dependency and stops
+    -- once nothing needs it, so hold it with a transient unit that lives as
+    -- long as Hyprland ($PPID, the spawner of this exec)
+    hl.exec_cmd("systemd-run --user --quiet -p Wants=graphical-session.target /run/current-system/sw/bin/tail --pid=$PPID -f /dev/null")
     -- polkit agent (shipped unit; 1Password's embedded agent doesn't register here)
     hl.exec_cmd("systemctl --user start hyprpolkitagent")
 

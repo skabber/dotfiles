@@ -71,20 +71,11 @@ in
   # manages this session identically to the default one.
   services.displayManager.sessionPackages = [ ambxstSessionDesktop ];
 
-  # Bare (non-uwsm) Hyprland sessions never activate graphical-session.target;
-  # xdg-desktop-portal refuses to start without it (Requisite=), which silently
-  # breaks window/screen sharing in browsers. Make the target manually startable
-  # (hyprland.lua autostart starts it) and persistent with no requirers.
-  # asDropin generates user-units/graphical-session.target.d/overrides.conf;
-  # an environment.etc entry under "systemd/user" would collide with NixOS's
-  # symlink to user-units and break the etc build.
-  systemd.user.targets."graphical-session" = {
-    overrideStrategy = "asDropin";
-    unitConfig = {
-      RefuseManualStart = false;
-      StopWhenUnneeded = false;
-    };
-  };
+  # Bare (non-uwsm) Hyprland sessions need graphical-session.target up for
+  # xdg-desktop-portal (Requisite=); config/hypr/hyprland.lua holds it with a
+  # transient unit tied to Hyprland's lifetime. Leave the target's upstream
+  # StopWhenUnneeded alone: one kept active after logout makes uwsm refuse the
+  # next login ("already active"), which SDDM leaves as a dead, black VT.
 
   # Lock screen (also installs hyprlock + PAM policy)
   programs.hyprlock.enable = true;
