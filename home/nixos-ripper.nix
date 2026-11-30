@@ -14,7 +14,6 @@
 
   # nixos-ripper specific packages
   home.packages = with pkgs; [
-    (pkgs.callPackage ../pkgs/zcode.nix { })
     # Development
     libreoffice
     android-studio

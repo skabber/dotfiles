@@ -82,9 +82,11 @@
     (pkgs.callPackage ../pkgs/proton-drive-cli.nix {})
     (pkgs.callPackage ../pkgs/hermes.nix { })
     (pkgs.callPackage ../pkgs/orca.nix { })
+    (pkgs.callPackage ../pkgs/zcode.nix { })
     (pkgs.callPackage ../pkgs/eglantine.nix { })
 
     # Agent stuff
+    t3code
     agent-browser
     herdr
     grayboard.packages.${pkgs.stdenv.hostPlatform.system}.default
