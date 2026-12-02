@@ -50,6 +50,7 @@
     nsz
     awscli2
     codegraph
+    kiro
     (omp.overrideAttrs (old: {
       buildInputs = (old.buildInputs or [ ]) ++ [
         oniguruma
