@@ -23,6 +23,7 @@
     taplo
     espup
     elf2uf2-rs
+    bun
 
     # Editors & IDEs
     zed-editor
