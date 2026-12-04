@@ -135,16 +135,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1795573087,
-        "narHash": "sha256-QasrGkpRzpCPF27QQraF9fswxjh4S/0ifPxcVq2kgrQ=",
+        "lastModified": 1796397486,
+        "narHash": "sha256-42pLdVeY/+Pbimv9Cjs745GJZoaZUbX1ROpaae0FWVY=",
         "owner": "nolnoch",
         "repo": "grayboard",
-        "rev": "72036dea5832998c78001983f5a400e303cd266c",
+        "rev": "4a8f650d434f69f685225aa597e7ff71f44d38b4",
         "type": "github"
       },
       "original": {
         "owner": "nolnoch",
-        "ref": "feat/nix-flake",
+        "ref": "feat/nix-packaging",
         "repo": "grayboard",
         "type": "github"
       }

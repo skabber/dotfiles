@@ -57,7 +57,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     grayboard = {
-      url = "github:nolnoch/grayboard/feat/nix-flake";
+      # feat/nix-packaging (nolnoch/grayboard#629) until a release ships
+      # nix/module.nix: feat/nix-flake and v3.2.0 carry the package only.
+      url = "github:nolnoch/grayboard/feat/nix-packaging";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -109,7 +111,12 @@
             gtk-flash.nixosModules.default
           ];
         };
-        framework-16 = mkHost { hostname = "framework-16"; };
+        framework-16 = mkHost {
+          hostname = "framework-16";
+          extraModules = [
+            grayboard.nixosModules.default
+          ];
+        };
         nixos = mkHost {
           hostname = "nixos";
           extraSpecialArgs = { inherit wallbag-rust; };

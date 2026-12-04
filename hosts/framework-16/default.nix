@@ -28,6 +28,25 @@
   # Agentgateway (LLM/MCP/A2A proxy, UI at http://localhost:4000/ui)
   agentgateway.enable = true;
 
+  # grayboard team server (the flake input's NixOS module), for agents on this
+  # machine only: dev sign-in takes any email, so the public URL must be
+  # loopback and the listener stays off the LAN and the tailnet.
+  services.grayboard-server = {
+    enable = true;
+    environmentFile = null;
+    environment = {
+      GRAYBOARD_DEV_AUTH = "1";
+      GRAYBOARD_DB_PATH = "/var/lib/grayboard/bus.db";
+      GRAYBOARD_HTTP_PORT = "8080";
+      GRAYBOARD_PUBLIC_URL = "http://localhost:8080";
+    };
+  };
+  # The server binds every interface and tailscale0 is a trusted one.
+  systemd.services.grayboard.serviceConfig = {
+    IPAddressAllow = [ "localhost" ];
+    IPAddressDeny = [ "any" ];
+  };
+
   # Flatpak support
   flatpak.enable = true;
 
