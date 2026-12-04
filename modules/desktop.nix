@@ -1,33 +1,7 @@
 # Desktop with AMD GPU (adds Hyprland session)
-{ config, pkgs, lib, ambxst, axctl, ... }:
+{ config, pkgs, lib, ambxst, ... }:
 
 let
-  # ambxst 1.4.1's pinned axctl flake ships a stale vendorHash (go.mod
-  # changed in Axenide/axctl@b7b35e2 without a hash bump), so its
-  # axctl.packages.default FOD fails. Rebuild axctl 0.0.21 from the same
-  # rev with the correct hash and re-import Ambxst's package expression
-  # with it; programs.ambxst.package is mkDefault in ambxst's module, so
-  # this wins. Drop when upstream fixes the vendorHash.
-  axctlFixed = pkgs.buildGoLatestModule {
-    pname = "axctl";
-    version = "0.0.21";
-    src = axctl;
-    subPackages = [ "." ];
-    ldflags = [
-      "-X"
-      "main.Version=0.0.21"
-    ];
-    vendorHash = "sha256-aF1l/9CL2hV2ZLn7OGKoWLC3r/+KU/41/4DXTlEgVSc=";
-  };
-
-  ambxstFixed = import "${ambxst}/nix/packages" {
-    inherit pkgs lib;
-    self = ambxst;
-    system = pkgs.system;
-    version = lib.removeSuffix "\n" (builtins.readFile "${ambxst}/version");
-    axctl = { packages.${pkgs.system}.default = axctlFixed; };
-  };
-
   # Launches Hyprland with HYPRLAND_CONFIG pointing at the Ambxst variant
   # (home/hyprland.nix): Ambxst's generated settings first, the regular
   # config layered on top as overrides
@@ -48,8 +22,6 @@ let
 in
 {
   imports = [ ./desktop-base.nix ambxst.nixosModules.default ];
-
-  programs.ambxst.package = ambxstFixed;
 
   services.xserver.videoDrivers = [ "amdgpu" ];
 

@@ -21,7 +21,6 @@
   home-manager,
   system,
   ambxst,
-  axctl,
   delta,
   grayboard,
 }:
@@ -197,7 +196,7 @@ in
       extraSpecialArgs ? { },
     }:
     nixpkgs.lib.nixosSystem {
-      specialArgs = { inherit ambxst axctl; } // extraSpecialArgs;
+      specialArgs = { inherit ambxst; } // extraSpecialArgs;
       modules = [
         { nixpkgs.hostPlatform = system; }
         { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay torchGcc16KinetoOverlay ]; }

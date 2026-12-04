@@ -6,16 +6,16 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1794980060,
-        "narHash": "sha256-+Nc26f1j66BvYO5S1Ovio7WTtQ2RF5L3LljgBnoFt4Q=",
+        "lastModified": 1796400206,
+        "narHash": "sha256-ZTEYLGx+FMdFd9J7j+533i6BvluMH62d5UE2Duz/EOU=",
         "owner": "Axenide",
         "repo": "Ambxst",
-        "rev": "5db90ba000713b5cb991a2abce1b766ab47fbd2b",
+        "rev": "bbef2ed289b60f5730f3c3e04d6c72a610efae69",
         "type": "github"
       },
       "original": {
         "owner": "Axenide",
-        "ref": "1.4.1",
+        "ref": "1.4.2",
         "repo": "Ambxst",
         "type": "github"
       }
@@ -28,33 +28,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1794979831,
-        "narHash": "sha256-56mwHefLlxK+j/+JByiXZ4bjX1xiwoRAUv0eJ259j4c=",
+        "lastModified": 1795274740,
+        "narHash": "sha256-Mb0wDmxPKg9MwnlMk6QR2+XMUrIthtyhZhTAPZ/y/FE=",
         "owner": "Axenide",
         "repo": "axctl",
-        "rev": "982538d5f2257adeaf17880b7a7309c057f868e7",
+        "rev": "cdf8205d53ce020be23531a0d3a13b9a9bbd693a",
         "type": "github"
       },
       "original": {
         "owner": "Axenide",
         "repo": "axctl",
-        "type": "github"
-      }
-    },
-    "axctl_2": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1794979831,
-        "narHash": "sha256-56mwHefLlxK+j/+JByiXZ4bjX1xiwoRAUv0eJ259j4c=",
-        "owner": "Axenide",
-        "repo": "axctl",
-        "rev": "982538d5f2257adeaf17880b7a7309c057f868e7",
-        "type": "github"
-      },
-      "original": {
-        "owner": "Axenide",
-        "repo": "axctl",
-        "rev": "982538d5f2257adeaf17880b7a7309c057f868e7",
         "type": "github"
       }
     },
@@ -250,11 +233,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1794750194,
-        "narHash": "sha256-c6ZxSsG1c2luSrbESFfp9Jq2pSVhGst2to4aIzt2Nes=",
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "1a08097fc1ed85575db39763b2c4a5d8970a37ba",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
         "type": "github"
       },
       "original": {
@@ -383,7 +366,6 @@
     "root": {
       "inputs": {
         "ambxst": "ambxst",
-        "axctl": "axctl_2",
         "delta": "delta",
         "grayboard": "grayboard",
         "gtk-flash": "gtk-flash",
