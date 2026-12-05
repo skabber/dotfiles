@@ -22,6 +22,7 @@
 ./scripts/deploy.sh               # Build without switching (prompts before switch)
 ./scripts/rollback.sh             # Rollback to previous generation
 nix flake check                   # Validate flake — run after any structural change
+./scripts/speaker-diarize-models.sh  # Fetch speaker-diarize models on this host (ONNX + faster-whisper); --check to verify
 ```
 
 ## Architecture

@@ -173,7 +173,21 @@ transcribed window.
   disabled) — this pipeline uses pyannote's segmentation model through the
   ungated ONNX export instead.
 
-## Models (one-time fetch)
+## Models (one-time fetch, per host)
+
+```bash
+./scripts/speaker-diarize-models.sh              # ONNX models + faster-whisper small
+./scripts/speaker-diarize-models.sh large-v3    # any other Systran/faster-whisper-* variant
+./scripts/speaker-diarize-models.sh --check      # report only; exit 1 if anything is missing
+```
+
+Idempotent: the ONNX files are pinned by sha256 and re-fetched only when
+missing or corrupt, and faster-whisper snapshots are downloaded into the HF
+cache (`speaker-diarize.hfHome`) only when absent. The service refuses to
+start when a model file is missing, so run it before the first rebuild on a
+host; `--check` doubles as a pre-rebuild assertion. It must run as `jay`.
+
+What it does, manually:
 
 ```bash
 mkdir -p /home/jay/models/sherpa-diarization && cd /home/jay/models/sherpa-diarization
@@ -181,12 +195,10 @@ B=https://github.com/k2-fsa/sherpa-onnx/releases/download
 curl -sLO $B/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
 tar xjf sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 && rm sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
 curl -sLO $B/speaker-recongition-models/nemo_en_titanet_small.onnx   # sic: the release tag is misspelled
+nix shell nixpkgs#python3Packages.huggingface-hub -c hf download Systran/faster-whisper-small
 ```
 
-The faster-whisper snapshots come from the local HF cache
-(`speaker-diarize.hfHome`, `Systran/faster-whisper-large-v3` etc.); nothing
-downloads at run time (`HF_HUB_OFFLINE=1`). The service refuses to start
-when a model file is missing.
+Nothing downloads at run time (`HF_HUB_OFFLINE=1`).
 
 ## Nix configuration
 
