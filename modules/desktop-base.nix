@@ -2,6 +2,8 @@
 { config, pkgs, lib, ... }:
 
 {
+  imports = [ ./pond.nix ];
+
   programs.gdk-pixbuf.modulePackages = [
     pkgs.librsvg
     pkgs.webp-pixbuf-loader

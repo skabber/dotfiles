@@ -1,0 +1,221 @@
+# Pond desktop shell: the Quickshell QML trees (sidebar shell, lock screen,
+# screenshot tool, wallpaper manager), the native Pond.System and
+# Pond.Screenshot.Native QML plugins, and Pond's niri integration files.
+#
+# Installed in upstream's layout (share/pond-interface/… plus lib/qt-6/qml/
+# Pond/*, which is where the pond-pkgbuilds split puts them) behind the
+# pond-qs launcher. Everything Pond shells out to by bare name — its Python
+# helpers and their PyQt6/pygobject deps, nmcli, iw, niri, vicinae, ddcutil… —
+# is resolved on PATH inside that wrapper only, so the session PATH is untouched.
+# A `qs` wrapper would collide with any other quickshell on PATH (Ambxst ships
+# one), hence the dedicated name.
+{
+  lib,
+  stdenv,
+  pond-interface,
+  bash,
+  cmake,
+  ninja,
+  pkg-config,
+  makeWrapper,
+  kdePackages,
+  wayland,
+  xkeyboard_config,
+  tzdata,
+  quickshell,
+  niri,
+  vicinae,
+  python3,
+  glibc,
+  networkmanager,
+  iw,
+  pulseaudio,
+  fastfetch,
+  wl-clipboard,
+  zenity,
+  udev,
+  systemd,
+  ddcutil,
+  brightnessctl,
+  coreutils,
+  gnugrep,
+  glib,
+  libxkbcommon,
+}:
+
+let
+  pythonEnv = python3.withPackages (ps: with ps; [ pyqt6 pygobject3 kdl-py ]);
+  qmlDir = "${kdePackages.qtbase.qtQmlPrefix}/Pond";
+  pond = "$out/share/pond-interface";
+  lockscreen = "${pond}/lockscreen";
+  runtimePath = lib.makeBinPath [
+    pythonEnv
+    niri
+    vicinae
+    networkmanager
+    iw
+    pulseaudio
+    fastfetch
+    wl-clipboard
+    zenity
+    udev
+    systemd
+    ddcutil
+    brightnessctl
+    coreutils
+    gnugrep
+    bash
+    glib
+    glibc.getent
+  ];
+in
+stdenv.mkDerivation {
+  pname = "pond-interface";
+  version = "unstable-2026-12-03";
+  src = pond-interface;
+
+  nativeBuildInputs = [
+    cmake
+    ninja
+    pkg-config
+    makeWrapper
+    kdePackages.qtshadertools
+  ];
+  # KF6NetworkManagerQt's CMake config pkg-config-probes libnm and gio-2.0 in
+  # the consumer, so NetworkManager and glib are needed at configure time too.
+  buildInputs = [
+    kdePackages.qtbase
+    kdePackages.qtdeclarative
+    kdePackages.networkmanager-qt
+    networkmanager
+    glib
+    wayland
+  ];
+
+  # Two independent CMake trees (the lock screen's Pond.System plugin and the
+  # screenshot drag plugin); neither has install rules, so both are configured
+  # and built by hand and their outputs copied into the store layout below.
+  dontUseCmakeConfigure = true;
+  dontWrapQtApps = true;
+
+  postPatch = ''
+    # FHS binaries become bare names resolved on pond-qs's PATH. The helpers'
+    # `#!/usr/bin/env` shebangs are not binaries to look up, so they stay.
+    for f in $(grep -rl '/usr/bin/' --include='*.qml' --include='*.py' --include='*.kdl' --include='*.desktop' shell lockscreen config screenshot wallpaper) lockscreen/greeter/compositor; do
+      sed -i -e 's#/usr/bin/env#@POND_ENV@#g' -e 's#/usr/bin/##g' -e 's#@POND_ENV@#/usr/bin/env#g' "$f"
+    done
+
+    # The install prefix is baked into a handful of places.
+    for f in shell/shell.qml shell/settings/session.py config/niri/shell/config.kdl config/niri/cfg/keybinds.kdl config/applications/pond-manual.desktop lockscreen/greeter/compositor lockscreen/greeter/sddm.conf; do
+      substituteInPlace "$f" --replace-fail '/usr/share/pond-interface' "$out/share/pond-interface"
+    done
+    substituteInPlace shell/settings/system/keybinds.py \
+      --replace-fail '/etc/skel/.config/niri/cfg/keybinds.kdl' "$out/share/pond-interface/config/niri/cfg/keybinds.kdl"
+    substituteInPlace shell/settings/system/control.py \
+      --replace-fail '/usr/share/X11/xkb/rules/' '${xkeyboard_config}/share/X11/xkb/rules/' \
+      --replace-fail '/usr/share/zoneinfo/zone.tab' '${tzdata}/share/zoneinfo/zone.tab'
+    # niri itself spawns this helper, outside pond-qs's PATH.
+    substituteInPlace config/niri/shell/config.kdl \
+      --replace-fail '"python3"' '"${pythonEnv}/bin/python3"'
+    substituteInPlace plymouth/pond.plymouth \
+      --replace-fail '/usr/share/plymouth/themes/pond' "$out/share/plymouth/themes/pond"
+
+    # Upstream invokes quickshell as `qs`; route every call through pond-qs so
+    # the QML import path and helper PATH are always in place.
+    grep -rlw 'qs' --include='*.qml' --include='*.py' --include='*.kdl' --include='*.desktop' shell lockscreen config screenshot wallpaper \
+      | xargs -r sed -i -E 's/\bqs\b/pond-qs/g'
+  '';
+
+  buildPhase = ''
+    runHook preBuild
+    cmake -S . -B build/system -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+    cmake --build build/system
+    cmake -S screenshot/native -B build/screenshot -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+    cmake --build build/screenshot
+    # Upstream's wallpaper package compiles this one at build time; the other
+    # .qsb blobs ship prebuilt in the repo.
+    qsb --qt6 -o wallpaper/daylight/sky.frag.qsb wallpaper/daylight/sky.frag
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    runHook preInstall
+
+    # QML modules. The C++ plugins carry $ORIGIN (plugin -> backing library)
+    # plus the store rpaths ld-wrapper appends for Qt/KF6/wayland.
+    install -Dm644 build/system/libpond_system.so build/system/Pond/System/libpond_systemplugin.so \
+      build/system/Pond/System/qmldir build/system/Pond/System/pond_system.qmltypes -t "$out/${qmlDir}/System"
+    install -Dm644 build/screenshot/libpond_screenshot_drag.so build/screenshot/Pond/Screenshot/Native/libpond_screenshot_dragplugin.so \
+      build/screenshot/Pond/Screenshot/Native/qmldir build/screenshot/Pond/Screenshot/Native/pond_screenshot_drag.qmltypes \
+      -t "$out/${qmlDir}/Screenshot/Native"
+    install -Dm644 screenshot/qmldir screenshot/State.qml screenshot/Preview.qml screenshot/clipboard.py -t "$out/${qmlDir}/Screenshot"
+    install -Dm644 screenshot/assets/*.svg -t "$out/${qmlDir}/Screenshot/assets"
+    install -Dm644 wallpaper/daylight/{Sky.qml,SkyState.js,qmldir,sky.frag.qsb} -t "$out/${qmlDir}/Daylight"
+    install -Dm644 wallpaper/desktop/{qmldir,Window.qml,Content.qml,Reveal.qml,dither.frag.qsb} -t "$out/${qmlDir}/Wallpaper"
+
+    # Shell trees, same file whitelist as pond-pkgbuilds.
+    find shell -type f \( -name '*.qml' -o -name '*.js' -o -name 'qmldir' -o -name '*.svg' -o -name '*.png' -o -name '*.py' -o -name '*.qsb' \) \
+      -exec install -Dm644 '{}' "$out/share/pond-interface/{}" \;
+    find lockscreen -type f \( -name '*.qml' -o -name '*.js' -o -name '*.png' -o -name '*.svg' \) \
+      -exec install -Dm644 '{}' "$out/share/pond-interface/{}" \;
+    install -Dm644 lockscreen/greeter/metadata.desktop lockscreen/greeter/niri.kdl -t "$out/share/pond-interface/lockscreen/greeter"
+    install -Dm755 lockscreen/greeter/compositor -t "$out/share/pond-interface/lockscreen/greeter"
+
+    install -Dm755 wallpaper/control.py -t "$out/share/pond-interface/wallpaper"
+    install -Dm644 wallpaper/catalog.json -t "$out/share/pond-interface/wallpaper"
+    install -Dm644 wallpaper/included/*.jpg -t "$out/share/pond-interface/wallpaper/included"
+
+    # niri defaults: shell/ is immutable (symlinked into ~/.config/niri),
+    # cfg/ is seeded as writable user files by modules/pond.nix.
+    install -Dm644 config/niri/config.kdl -t "$out/share/pond-interface/config/niri"
+    install -Dm644 config/niri/cfg/*.kdl -t "$out/share/pond-interface/config/niri/cfg"
+    install -Dm644 config/niri/shell/*.kdl -t "$out/share/pond-interface/config/niri/shell"
+
+    install -Dm644 config/applications/pond-manual.desktop -t "$out/share/applications"
+
+    install -Dm644 plymouth/pond.plymouth plymouth/pond.script -t "$out/share/plymouth/themes/pond"
+    install -Dm644 plymouth/assets/*.png -t "$out/share/plymouth/themes/pond/assets"
+
+    # Pond's package manager is Arch-only. Its only shell integration polls
+    # `pm -a` for pending updates; answer "none" so the updates widget stays
+    # quiet and refuse anything else.
+    install -d "$out/libexec/pond/bin"
+    cat > "$out/libexec/pond/bin/pm" <<'EOF'
+    #!/bin/sh
+    case "''${1:-}" in
+      -a) echo false ;;
+      *) echo "pm: Pond's package manager is not available on NixOS" >&2; exit 1 ;;
+    esac
+    EOF
+    chmod 755 "$out/libexec/pond/bin/pm"
+
+    # keybinds.py dlopen()s libxkbcommon by soname to translate key names.
+    makeWrapper ${quickshell}/bin/quickshell "$out/bin/pond-qs" \
+      --set POND_PAM_SERVICE pond-lock \
+      --set PYTHONDONTWRITEBYTECODE 1 \
+      --prefix PATH : "$out/libexec/pond/bin" \
+      --prefix PATH : "${runtimePath}" \
+      --prefix QML_IMPORT_PATH : "$out/${kdePackages.qtbase.qtQmlPrefix}" \
+      --prefix NIXPKGS_QT6_QML_IMPORT_PATH : "$out/${kdePackages.qtbase.qtQmlPrefix}" \
+      --prefix LD_LIBRARY_PATH : "${libxkbcommon}/lib"
+
+    # Lock through the running shell's lock screen, starting one if needed —
+    # the same command Pond binds to Mod+L.
+    install -d "$out/bin"
+    cat > "$out/bin/pond-lock" <<EOF
+    #!/bin/sh
+    "$out/bin/pond-qs" -p "${lockscreen}" ipc call lockscreen lock 2>/dev/null || exec "$out/bin/pond-qs" -d -p "${lockscreen}"
+    EOF
+    chmod 755 "$out/bin/pond-lock"
+
+    runHook postInstall
+  '';
+
+  meta = {
+    description = "Interface for Pond: Quickshell shell, lock screen and niri integration";
+    homepage = "https://github.com/bflycomputer/pond-interface";
+    license = lib.licenses.bsd3;
+    platforms = lib.platforms.linux;
+    mainProgram = "pond-qs";
+  };
+}

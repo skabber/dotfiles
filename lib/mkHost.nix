@@ -23,6 +23,7 @@
   ambxst,
   delta,
   grayboard,
+  pond-interface,
 }:
 
 let
@@ -120,6 +121,15 @@ let
     });
   };
 
+  # In-repo packages (pkgs/*.nix) exposed as pkgs.<name> so both NixOS modules
+  # and Home Manager (which shares this pkgs) can reach them.
+  pondOverlay = _final: prev: {
+    pond-interface = prev.callPackage (root + "/pkgs/pond-interface.nix") { inherit pond-interface; };
+    vicinae-pond = prev.callPackage (root + "/pkgs/vicinae-pond.nix") { };
+    onest = prev.callPackage (root + "/pkgs/onest.nix") { };
+    advent-pro = prev.callPackage (root + "/pkgs/advent-pro.nix") { };
+  };
+
   # ROCm 7.2.3's hip/amd_detail/host_defines.h does `#define __noinline__
   # __attribute__((noinline))`, which collides with libstdc++ 16.2's new
   # [[__gnu__::__noinline__]] attribute in <format>/<chrono_io>/<string>/
@@ -183,7 +193,6 @@ let
   googleCloudSdkModule = { pkgs, ... }: {
     environment.systemPackages = [ pkgs.google-cloud-sdk ];
   };
-
   nixLdModule = {
     programs.nix-ld.enable = true;
   };
@@ -199,7 +208,7 @@ in
       specialArgs = { inherit ambxst; } // extraSpecialArgs;
       modules = [
         { nixpkgs.hostPlatform = system; }
-        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay torchGcc16KinetoOverlay ]; }
+        { nixpkgs.overlays = [ pinnedPackagesOverlay paperlessTestFixOverlay vaultwardenOverlay espupOverlay torchGcc16KinetoOverlay pondOverlay ]; }
         "${root}/hosts/${hostname}/default.nix"
         googleCloudSdkModule
         nixLdModule

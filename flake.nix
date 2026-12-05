@@ -62,6 +62,12 @@
       url = "github:nolnoch/grayboard/feat/nix-packaging";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Source-only: packaged by pkgs/pond-interface.nix. Pinned to the rev the
+    # pond-shell / pond-lockscreen / pond-wallpaper PKGBUILDs track.
+    pond-interface = {
+      url = "github:bflycomputer/pond-interface/f55da1332a490756dcf555d0c83fb3dea371be71";
+      flake = false;
+    };
   };
 
   outputs =
@@ -79,6 +85,7 @@
       ambxst,
       delta,
       grayboard,
+      pond-interface,
       ...
     }:
     let
@@ -89,13 +96,15 @@
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
 
       inherit (import ./lib/mkHost.nix {
-        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard;
+        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard pond-interface;
       }) mkHost;
     in
     {
       packages.${system} = {
         proton-drive-cli = pkgs.callPackage ./pkgs/proton-drive-cli.nix { };
         default = pkgs.callPackage ./pkgs/proton-drive-cli.nix { };
+        pond-interface = pkgs.callPackage ./pkgs/pond-interface.nix { inherit pond-interface; };
+        vicinae-pond = pkgs.callPackage ./pkgs/vicinae-pond.nix { };
       };
 
       nixosConfigurations = {
