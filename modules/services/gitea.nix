@@ -254,6 +254,12 @@ in
       };
     };
 
+    # gitea-runner v6 clones the `uses:` actions (actions/checkout, ...) on the host, outside the
+    # job container, so the service needs git on its PATH even for docker-only labels. nixpkgs only
+    # adds hostPackages to the path when a `host` label exists; without this every job dies with
+    # `exec: "git": executable file not found in $PATH` before its first step.
+    systemd.services."gitea-runner-${cfg.runner.name}".path = mkIf cfg.runner.enable [ pkgs.gitMinimal ];
+
     systemd.services.gitea-mcp = mkIf cfg.mcp.enable {
       description = "Gitea MCP Server";
       after = [ "network-online.target" "gitea.service" ];
