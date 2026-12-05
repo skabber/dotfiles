@@ -276,7 +276,7 @@ def embed_runs(seg, labels, samples, embedder, job):
                         owners.append((c, j))
         if c % 200 == 0:
             set_progress(job, 0.2 + 0.35 * c / max(chunks, 1), "diarizing: embeddings")
-    return np.array(embs), np.array(owners, dtype=np.int64)
+    return np.array(embs), np.array(owners, dtype=np.int64).reshape(-1, 2)
 
 
 def cluster(x, job):
@@ -428,6 +428,10 @@ def run_diarization(job, wav):
     if not labels.any():
         return []
     x, owners = embed_runs(seg, labels, samples, embedder, job)
+    if not len(x):
+        log.info("job %s: speech frames but no run >= %.1fs to embed; no turns",
+                 job["id"], MIN_RUN)
+        return []
     set_progress(job, 0.56, "diarizing: clustering")
     clab = cluster(x, job)
     speech, fl = assign_frames(seg, labels, probs, owners, clab, len(samples))
