@@ -210,5 +210,17 @@ speaker-diarize = {
 
 The Python environment pins `onnxruntime`, `sherpa-onnx` and `ctranslate2`
 to their Hydra-built CPU variants because `rocm-dev.nix` sets
-`config.rocmSupport = true` host-wide (see AGENTS.md); the whole env
-substitutes from cache.
+`config.rocmSupport = true` host-wide (see AGENTS.md); the heavy
+derivations all substitute from cache (only the `ctranslate2` and
+`faster-whisper` wheel wrappers, whose hashes the `doCheck = false` override
+changes, build locally — under a minute).
+
+Also enabled on both Framework laptops (`hosts/framework-16/default.nix`,
+`hosts/framework-13/default.nix`) with laptop values: `asrModel = "small"`
+(already in the local HF cache; `large-v3` would need a ~3 GB snapshot and
+runs ~5x slower there) and `threads = 8` / `asrThreads = 8` (8C/16T on the
+framework-16 instead of the 16-thread defaults tuned for the 3970X). Their
+endpoints: `https://nixos-framework-1.tail69fe1.ts.net:7862` (framework-16)
+and `https://nixos-framework-13.tail69fe1.ts.net:7862` (framework-13); the
+same jobs API, so clients (crumpet's Speaker-Diarize mode) can list them all
+as failover servers.

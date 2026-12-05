@@ -51,6 +51,9 @@ Docker Compose: Gitea Actions runner, Kokoro FastAPI TTS. NixOS services: Gitea,
 ### Services on `nixos-ripper`
 Ollama, MOSS-Transcribe-Diarize (ROCm, on demand), speaker-diarize (CPU, port 7862), Jellyfin, Roon, Sunshine, service-panel. External via Tailscale Serve at `nixos-ripper.tail69fe1.ts.net`.
 
+### Services on the Framework laptops (`framework-13`, `framework-16`)
+Ollama, speaker-diarize (CPU, port 7862; `small` ASR + 8 threads — laptop values, ONNX models fetched once per host), plus MOSS-Transcribe-Diarize (ROCm) on framework-13. External via Tailscale Serve at `nixos-framework-13.tail69fe1.ts.net` / `nixos-framework-1.tail69fe1.ts.net`.
+
 ## Key Gotchas
 
 - **Flake name vs hostname**: Use flake name (e.g., `.#framework-16`) for builds, but the system hostname differs (`nixos-framework`). The `rebuild.sh` script uses `$(hostname)` — pass flake name explicitly when cross-building.
