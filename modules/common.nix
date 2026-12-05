@@ -162,6 +162,9 @@
   services.dbus.enable = true;
   services.tailscale.enable = true;
   networking.firewall.trustedInterfaces = [ "tailscale0" ];
+  networking.firewall.allowedUDPPortRanges = [
+    { from = 60000; to = 61000; }
+  ];
   services.fwupd.enable = true;
   services.printing.enable = true;
   hardware.sane.enable = true;

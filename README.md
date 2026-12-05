@@ -67,6 +67,7 @@ Base configuration applied to every host:
 - Core packages: helix, jq, gcc, cmake, docker-compose, tailscale, mosh
 - PipeWire audio with GStreamer plugins
 - Services: OpenSSH, Tailscale, fwupd, CUPS printing, geoclue2
+- Firewall: mosh UDP ports 60000–61000 opened; `tailscale0` is a trusted interface
 - User `jay` in wheel, docker, video, render groups
 - 1Password (GUI + CLI), Steam, Docker, nix-ld
 
