@@ -32,6 +32,8 @@
     ../../modules/services/vaultwarden.nix
     ../../modules/services/vikunja.nix
     ../../modules/services/openhands.nix
+    ../../modules/services/grayboard.nix
+    ../../modules/services/tsidp.nix
   ];
 
   # Hostname
@@ -382,6 +384,25 @@
     enable = true;
     serve = true;
     enableOpencode = true;
+  };
+
+  # grayboard team server: tsidp (Tailscale OIDC) sign-in instead of Google,
+  # tailnet-only via Tailscale Serve, admined by jay@skabber.com. The client
+  # secret lives in the env file: GRAYBOARD_OIDC_CLIENT_SECRET=<secret>.
+  grayboard = {
+    enable = true;
+    domain = "nixos.tail69fe1.ts.net";
+    oidcIssuer = "https://tsidp.tail69fe1.ts.net";
+    oidcClientId = "grayboard";
+    allowedDomains = [ "skabber.com" ];
+    admins = [ "jay@skabber.com" ];
+    environmentFile = "/home/jay/.secrets/grayboard.env";
+  };
+
+  # tsidp: the OIDC provider grayboard signs in through.
+  tsidp = {
+    enable = true;
+    authKeyFile = "/home/jay/.secrets/tsidp.env";
   };
 
   show-friends-preview = {

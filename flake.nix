@@ -122,6 +122,7 @@
           extraSpecialArgs = { inherit wallbag-rust; };
           extraModules = [
             kokoro-fastapi-nix.nixosModules.default
+            grayboard.nixosModules.default
           ];
         };
       };
