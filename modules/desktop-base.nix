@@ -143,7 +143,9 @@ in
   };
 
   environment.systemPackages = with pkgs; [
-    sddm-astronaut
+    (sddm-astronaut.override {
+      themeConfig.Background = "${pond-interface}/share/pond-interface/wallpaper/included/patrick shaun.jpg";
+    })
     xwayland
     wayland-protocols
     wayland-utils
