@@ -1,6 +1,28 @@
 # Shared desktop base: SDDM greeter (astronaut theme), GNOME + COSMIC sessions, PipeWire, Wayland
 { config, pkgs, lib, ... }:
 
+let
+  # GNOME's module (below) turns IBus on for every host, and nixpkgs' XDG
+  # autostart entry for it is exempted from GNOME and KDE only. Every other
+  # Wayland session offered here (Pond's niri, Hyprland, COSMIC) therefore
+  # starts ibus-daemon with its GTK panel, which outside GNOME/KDE greets
+  # every login with an "IBus Notification — IBus should be called from the
+  # desktop session" (ibus 1.5.34 ui/gtk3/panel.vala check_wayland: it wants
+  # the input-method-v2 frontend instead). XIM plus the GTK/Qt IM modules
+  # over D-Bus is the setup that works in those sessions, so keep the daemon
+  # but run it without the panel, which is all the message is about.
+  imcfg = config.i18n.inputMethod;
+  ibusEnabled = imcfg.enable && imcfg.type == "ibus";
+  imDesktops = lib.concatStringsSep ":" [
+    "niri"
+    "Hyprland"
+    "COSMIC"
+  ];
+  # systemd-xdg-autostart-condition ONLY_SHOW_IN NOT_SHOW_IN: exits 1 when
+  # XDG_CURRENT_DESKTOP (exported to the user manager by niri-session, uwsm,
+  # hyprland.lua and start-cosmic alike) matches either list.
+  imCondition = "${config.systemd.package}/lib/systemd/systemd-xdg-autostart-condition";
+in
 {
   imports = [ ./pond.nix ];
 
@@ -80,6 +102,31 @@
 
   services.desktopManager.gnome.enable = true;
   services.desktopManager.cosmic.enable = true;
+
+  # Swap nixpkgs' autostart unit (systemd-xdg-autostart-generator turns
+  # ibus-daemon.desktop into app-ibus\x2ddaemon@autostart.service) for a
+  # panel-less daemon in the non-GNOME sessions. Both hook into
+  # graphical-session.target, which each of those sessions brings up.
+  systemd.user.services = lib.optionalAttrs ibusEnabled {
+    "app-ibus\\x2ddaemon@autostart" = {
+      overrideStrategy = "asDropin";
+      # Keep the autostart unit's environment as the generator wrote it: the
+      # generated drop-in would otherwise pin NixOS's minimal default PATH.
+      enableDefaultPath = false;
+      serviceConfig.ExecCondition = "${imCondition} \"\" \"${imDesktops}\"";
+    };
+    ibus = {
+      description = "IBus daemon (panel-less outside GNOME)";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      serviceConfig = {
+        ExecCondition = "${imCondition} \"${imDesktops}\" \"\"";
+        ExecStart = "${imcfg.package}/bin/ibus-daemon --replace --xim --panel disable";
+        Restart = "on-abnormal";
+        TimeoutStopSec = 5;
+      };
+    };
+  };
 
   services.xserver = {
     xkb.layout = "us";
