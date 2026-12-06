@@ -14,6 +14,9 @@
 #   - ~/.config/niri/config.kdl and shell/ are store symlinks (immutable);
 #     cfg/*.kdl are seeded once as writable files because the settings panels
 #     rewrite them (display, input, keybinds).
+#   - xwayland-satellite is on the system PATH: niri probes for it when it
+#     starts and, finding it, creates the X11 socket, exports DISPLAY and
+#     spawns it on demand for X11 apps (Steam). No niri config is involved.
 #   - Pond Gramercy is proprietary and not redistributed; fontconfig maps it
 #     to Onest, Pond's UI face.
 { config, pkgs, lib, ... }:
@@ -61,6 +64,9 @@ in
       cfg.package
       cfg.vicinaePackage
       pkgs.capitaine-cursors
+      # niri looks this up on its PATH at startup (niri.service inherits the
+      # system PATH); without it X11 support is disabled and DISPLAY stays unset.
+      pkgs.xwayland-satellite
     ];
 
     environment.etc."xdg/quickshell/pond-shell".source = "${cfg.package}/share/pond-interface/shell";
