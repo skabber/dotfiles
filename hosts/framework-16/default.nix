@@ -9,6 +9,7 @@
     ../../modules/rocm-dev.nix
     ../../modules/services/ollama.nix
     ../../modules/services/agentgateway.nix
+    ../../modules/services/speaker-diarize.nix
     ../../modules/services/flatpak.nix
     ../../modules/services/crucial-x8.nix
   ];
@@ -27,6 +28,18 @@
 
   # Agentgateway (LLM/MCP/A2A proxy, UI at http://localhost:4000/ui)
   agentgateway.enable = true;
+
+  # Classic speaker diarization + faster-whisper, CPU only so the GPU stays
+  # with Ollama; same jobs API and port (7862) as nixos-ripper. Laptop
+  # values: 8 threads on 8C/16T, and the small ASR model from the local HF cache.
+  speaker-diarize = {
+    enable = true;
+    serve = true;
+    enableTranscription = true;
+    asrModel = "small";
+    threads = 8;
+    asrThreads = 8;
+  };
 
   # grayboard team server (the flake input's NixOS module), for agents on this
   # machine only: dev sign-in takes any email, so the public URL must be

@@ -122,6 +122,12 @@ sudo nixos-rebuild switch --flake .#<hostname>
 ./scripts/deploy.sh
 ```
 
+### Speaker diarization models (once per host that runs speaker-diarize)
+```bash
+./scripts/speaker-diarize-models.sh          # ONNX models + faster-whisper small
+./scripts/speaker-diarize-models.sh --check  # verify only
+```
+
 ### Clean old generations
 ```bash
 ./bin/trim-generations.sh

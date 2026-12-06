@@ -12,6 +12,7 @@
     ../../modules/services/flatpak.nix
     ../../modules/services/crucial-x8.nix
     ../../modules/services/moss-transcribe.nix
+    ../../modules/services/speaker-diarize.nix
     ../../modules/services/llama-mtp.nix
   ];
 
@@ -52,6 +53,20 @@
     enable = true;
     serve = true;
     gfxVersion = null;
+  };
+
+  # Classic speaker diarization + faster-whisper on CPU — the counterpart of
+  # MOSS above for when the iGPU is busy (same jobs API as nixos-ripper,
+  # port 7862). Laptop values: 8 threads and the small ASR model from the
+  # local HF cache; the ONNX models are fetched once per host
+  # (see speaker-diarize-api.md).
+  speaker-diarize = {
+    enable = true;
+    serve = true;
+    enableTranscription = true;
+    asrModel = "small";
+    threads = 8;
+    asrThreads = 8;
   };
 
   # Flatpak support

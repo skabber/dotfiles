@@ -23,6 +23,11 @@ in
 {
   imports = [ ./desktop-base.nix ambxst.nixosModules.default ];
 
+  # Pond desktop (niri + Quickshell shell) as a second session next to
+  # Hyprland; the default session is unchanged. mkDefault so a host can opt
+  # out.
+  programs.pond.enable = lib.mkDefault true;
+
   services.xserver.videoDrivers = [ "amdgpu" ];
 
   programs.hyprland = {

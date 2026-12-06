@@ -15,6 +15,7 @@
     ../../modules/services/crucial-x8.nix
     ../../modules/services/immurok.nix
     ../../modules/services/moss-transcribe.nix
+    ../../modules/services/speaker-diarize.nix
     ../../modules/services/minidlna.nix
     ../../modules/services/service-panel.nix
     ../../modules/services/vault-sync.nix
@@ -211,6 +212,16 @@
     autoStart = false;
   };
 
+  # Classic speaker diarization (pyannote segmentation -> TitaNet embeddings
+  # -> clustering) + faster-whisper word alignment, all on CPU so the GPU
+  # stays with Ollama/MOSS; the counterpart of nemotron-diarize on nixos,
+  # same port (7862) and jobs API.
+  speaker-diarize = {
+    enable = true;
+    serve = true;
+    enableTranscription = true;
+  };
+
   # Video streaming (VLC/UPnP) — superseded by Jellyfin below
   minidlna.enable = false;
 
@@ -227,6 +238,8 @@
     units = [
       "moss-transcribe.service"
       "tailscale-serve-moss-transcribe.service"
+      "speaker-diarize.service"
+      "tailscale-serve-speaker-diarize.service"
       "ollama.service"
       "sunshine.service"
       "jellyfin.service"

@@ -363,6 +363,23 @@
         "type": "github"
       }
     },
+    "pond-interface": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796333039,
+        "narHash": "sha256-YoCMcEkbr0PmawLNtNb5p2OQi/tVwn5U4GAFliaJZ/c=",
+        "owner": "bflycomputer",
+        "repo": "pond-interface",
+        "rev": "f55da1332a490756dcf555d0c83fb3dea371be71",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bflycomputer",
+        "repo": "pond-interface",
+        "rev": "f55da1332a490756dcf555d0c83fb3dea371be71",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "ambxst": "ambxst",
@@ -376,6 +393,7 @@
         "nixpkgs-libreoffice": "nixpkgs-libreoffice",
         "nixpkgs-opencode": "nixpkgs-opencode",
         "pain": "pain",
+        "pond-interface": "pond-interface",
         "wallbag-rust": "wallbag-rust"
       }
     },
