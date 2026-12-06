@@ -111,6 +111,13 @@ stdenv.mkDerivation {
     done
     substituteInPlace shell/settings/system/keybinds.py \
       --replace-fail '/etc/skel/.config/niri/cfg/keybinds.kdl' "$out/share/pond-interface/config/niri/cfg/keybinds.kdl"
+    # Pond's defaults spawn kitty, which is not installed here; ghostty is
+    # (home/common.nix), so the Mod+Return bind, the kitty window rule and
+    # the keybinds panel's reset-to-defaults all point at it.
+    substituteInPlace config/niri/cfg/keybinds.kdl \
+      --replace-fail '"Open Terminal: Kitty" { spawn "kitty"; }' '"Open Terminal: Ghostty" { spawn "ghostty"; }'
+    substituteInPlace config/niri/cfg/rules.kdl \
+      --replace-fail 'app-id="kitty"' 'app-id="com.mitchellh.ghostty"'
     substituteInPlace shell/settings/system/control.py \
       --replace-fail '/usr/share/X11/xkb/rules/' '${xkeyboard_config}/share/X11/xkb/rules/' \
       --replace-fail '/usr/share/zoneinfo/zone.tab' '${tzdata}/share/zoneinfo/zone.tab'
