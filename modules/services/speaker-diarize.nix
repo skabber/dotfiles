@@ -6,6 +6,8 @@
 # by overlap): POST /api/jobs upload -> poll -> GET segments (speaker turns,
 # with text + SRT when transcription is on, RTTM always).
 # Same port as nemotron-diarize (7862), so clients only swap the hostname.
+# Also serves live sessions (POST /api/stream: push PCM, pull segments) for
+# realtime captions; streamAsrModel picks a smaller whisper for them.
 # Runs entirely on CPU with ungated ONNX models: the GPU stays with Ollama
 # and MOSS. Models lazy-load on the first job and unload when idle.
 { config, pkgs, lib, ... }:
@@ -155,6 +157,17 @@ in
       description = "Batch size of faster-whisper's batched (VAD-merged) pipeline.";
     };
 
+    streamAsrModel = mkOption {
+      type = types.str;
+      default = "";
+      description = ''
+        Smaller faster-whisper model for live sessions (POST /api/stream),
+        traded for latency: ~0.6 s per utterance with base vs ~2 s with
+        small on a laptop CPU. The batch job keeps asrModel and stays the
+        authoritative transcript. Empty uses asrModel.
+      '';
+    };
+
     idleUnloadMinutes = mkOption {
       type = types.ints.unsigned;
       default = 30;
@@ -207,6 +220,8 @@ in
           "--asr-compute-type ${cfg.asrComputeType}"
           "--asr-threads ${toString cfg.asrThreads}"
           "--asr-batch-size ${toString cfg.asrBatchSize}"
+        ] ++ optionals (cfg.enableTranscription && cfg.streamAsrModel != "") [
+          "--stream-asr-model ${cfg.streamAsrModel}"
         ]);
         Restart = "on-failure";
         RestartSec = 10;

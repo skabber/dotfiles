@@ -200,6 +200,49 @@ nix shell nixpkgs#python3Packages.huggingface-hub -c hf download Systran/faster-
 
 Nothing downloads at run time (`HF_HUB_OFFLINE=1`).
 
+## Streaming sessions (live)
+
+For live captions while a recording is in progress: open a session, push
+16 kHz mono s16le PCM in ~1 s chunks, and read speaker-attributed segments
+as they are committed. The batch pipeline made causal, on a per-session
+thread:
+
+| Stage | Live behaviour |
+|---|---|
+| segmentation | each 1 s stripe is labelled from the 10 s window ending 2 s after it, then re-labelled from the window centred on it 3 s later (the batch geometry) — text is scheduled from the fast labels, speakers converge to the centred ones |
+| embedding | TitaNet on 3 s windows inside single-speaker runs of the stripe, one per run |
+| clustering | online nearest-centroid for immediacy; every 10 new embeddings the batch AHC re-clusters all of them and relabels frames, turns and already-emitted segments |
+| turns | `turns_from_frames` over the last 60 s; a monotonic ASR cursor guarantees no audio is transcribed twice |
+| ASR | a turn is transcribed once 0.8 s of non-speech follows it (long turns 12 s at a time), with `streamAsrModel` when configured (`base` on the laptops), on the session's ASR thread |
+
+| Endpoint | |
+|---|---|
+| `POST /api/stream?language=&num_speakers=` | open → `{id, sample_rate: 16000, format: "pcm_s16le", chunk_secs: 1, lookahead_secs}` |
+| `POST /api/stream/{id}/audio?since_seq=N` | body: raw PCM → snapshot (segments with `seq > N`) |
+| `GET /api/stream/{id}/segments?since_seq=N` | snapshot |
+| `POST /api/stream/{id}/finish` | label the tail, transcribe the open turns, name speakers by first appearance, merge adjacent same-speaker segments → every segment |
+| `DELETE /api/stream/{id}` | abort and drop the session's files |
+
+Snapshot: `{id, rev, received_secs, labelled_secs, speakers, language, finished,
+error, segments: [{seq, start, end, speaker, text}]}`. `rev` increases whenever
+past labels change (re-clustering): a client showing live segments replaces
+its list with `since_seq=0` when it does. At most 2 concurrent sessions (503
+beyond); a session with no audio for 2 min finishes itself; finished
+sessions stay readable for an hour.
+
+Latency on framework-16 (7940HS, 8 threads, `small` batch / `base` stream):
+text appears a median ~6 s after the words were spoken (p90 ~9.5 s): 2 s
+lookahead + up to 1 s chunk granularity + 0.8 s end-of-utterance + ~0.6 s
+ASR + client polling. Smaller chunks and faster polling on the client shave
+up to ~1 s. Live labels are only as good as the evidence so far — two
+similar speakers may share a label until enough embeddings accumulate — so
+the stream is for display; run the batch job on the finished recording for
+the record.
+
+Verified: the 2-min interview clip streamed in 1 s chunks ends with the same
+2 speakers and 261 vs the batch job's 259 words; the batch output is
+unchanged (byte-identical segments) by the refactoring it shares.
+
 ## Nix configuration
 
 `modules/services/speaker-diarize.nix`, enabled in
