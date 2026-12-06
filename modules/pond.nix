@@ -109,6 +109,9 @@ in
         overrideStrategy = "asDropin";
         wantedBy = [ "graphical-session.target" ];
         unitConfig.ConditionEnvironment = [ "XDG_CURRENT_DESKTOP=niri" ];
+        # The generated drop-in would otherwise carry NixOS's minimal default
+        # PATH, shadowing the session PATH the daemon launches apps with.
+        enableDefaultPath = false;
       };
       hyprpolkitagent = {
         overrideStrategy = "asDropin";
