@@ -10,6 +10,7 @@
     ../../modules/services/k3s.nix
     ../../modules/services/sunshine.nix
     ../../modules/services/gnome-remote-desktop.nix
+    ../../modules/services/backrest.nix
     ../../modules/services/gitea.nix
     ../../modules/services/wallabag.nix
     ../../modules/services/syncthing.nix
@@ -297,6 +298,8 @@
       "tailscale-serve-openhands.service"
       "gitea-mcp.service"
       "tailscale-serve-gitea-mcp.service"
+      "backrest.service"
+      "tailscale-serve-backrest.service"
     ];
   };
 
@@ -365,7 +368,16 @@
     };
   };
 
-  restic-backup.enable = true;
+  # Backups: Backrest owns the nightly run (web UI for run history,
+  # browsing snapshots and restores). It executes the job restic-backup.nix
+  # defines — same repo, paths, DB dumps and retention — so flip these two
+  # together to roll back to the plain systemd timer.
+  restic-backup.enable = false;
+  backrest = {
+    enable = true;
+    repoGuid = "d2bc90e29546a863a345d1ea11a5431fe7cdcb2fe2a0625213a997e083fb8e2f";
+    passwordHashFile = "/home/jay/.secrets/backrest-password.bcrypt";
+  };
 
   vaultwarden = {
     enable = true;
