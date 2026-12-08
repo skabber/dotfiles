@@ -193,6 +193,23 @@
         "type": "github"
       }
     },
+    "hyprvoice": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1772031989,
+        "narHash": "sha256-ng17y53L9cyxSjupSGKyZkBXOGneJrjprjvODYch6EE=",
+        "owner": "LeonardoTrapani",
+        "repo": "hyprvoice",
+        "rev": "2b1c94824585f37df260b522e2c343fc1d58ef93",
+        "type": "github"
+      },
+      "original": {
+        "owner": "LeonardoTrapani",
+        "repo": "hyprvoice",
+        "rev": "2b1c94824585f37df260b522e2c343fc1d58ef93",
+        "type": "github"
+      }
+    },
     "kokoro-fastapi-nix": {
       "inputs": {
         "nixpkgs": "nixpkgs_3"
@@ -387,6 +404,7 @@
         "grayboard": "grayboard",
         "gtk-flash": "gtk-flash",
         "home-manager": "home-manager",
+        "hyprvoice": "hyprvoice",
         "kokoro-fastapi-nix": "kokoro-fastapi-nix",
         "nixpkgs": "nixpkgs_4",
         "nixpkgs-calibre": "nixpkgs-calibre",

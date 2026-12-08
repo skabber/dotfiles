@@ -1,0 +1,183 @@
+diff --git a/internal/models/whisper/models.go b/internal/models/whisper/models.go
+index d7493c6..52e15e3 100644
+--- a/internal/models/whisper/models.go
++++ b/internal/models/whisper/models.go
+@@ -13,6 +13,12 @@ type ModelInfo struct {
+ 	Size         string // human readable size
+ 	SizeBytes    int64  // size in bytes for progress tracking
+ 	Multilingual bool   // true if supports multiple languages
++
++	// DownloadURL overrides baseDownloadURL and Languages overrides whisper's
++	// language sets. Both are set for models whisper.cpp cannot load itself:
++	// CrispASR, a whisper.cpp fork, runs them through the same command line.
++	DownloadURL string
++	Languages   []string
+ }
+ 
+ // available whisper models from huggingface.co/ggerganov/whisper.cpp
+@@ -32,8 +38,18 @@ var models = []ModelInfo{
+ 	{ID: "large-v2", Name: "Large V2", Filename: "ggml-large-v2.bin", Size: "2.9GB", SizeBytes: 2_900_000_000, Multilingual: true},
+ 	{ID: "large-v3", Name: "Large V3", Filename: "ggml-large-v3.bin", Size: "3GB", SizeBytes: 3_000_000_000, Multilingual: true},
+ 	{ID: "large-v3-turbo", Name: "Large V3 Turbo", Filename: "ggml-large-v3-turbo.bin", Size: "1.6GB", SizeBytes: 1_600_000_000, Multilingual: true},
++
++	// Cohere Transcribe 2, run through CrispASR instead of whisper.cpp
++	{ID: "cohere-transcribe-2", Name: "Cohere Transcribe 2", Filename: "cohere-transcribe-2-q8_0.gguf", Size: "2.3GB", SizeBytes: 2_313_732_064, Multilingual: true,
++		DownloadURL: "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/main/cohere-transcribe-2-q8_0.gguf", Languages: cohereTranscribeLanguages},
++	{ID: "cohere-transcribe-2-nano", Name: "Cohere Transcribe 2 Nano", Filename: "cohere-transcribe-2-nano-q8_0.gguf", Size: "504MB", SizeBytes: 504_000_000, Multilingual: true,
++		DownloadURL: "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/main/cohere-transcribe-2-nano-q8_0.gguf", Languages: cohereTranscribeLanguages},
+ }
+ 
++// cohereTranscribeLanguages is what both Cohere Transcribe 2 models accept:
++// https://huggingface.co/CohereLabs/cohere-transcribe-2.0
++var cohereTranscribeLanguages = []string{"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
++
+ // modelByID maps model ID to ModelInfo for quick lookup
+ var modelByID = func() map[string]ModelInfo {
+ 	m := make(map[string]ModelInfo, len(models))
+@@ -80,6 +96,9 @@ func GetDownloadURL(modelID string) string {
+ 	if !ok {
+ 		return ""
+ 	}
++	if info.DownloadURL != "" {
++		return info.DownloadURL
++	}
+ 	return baseDownloadURL + "/" + info.Filename
+ }
+ 
+diff --git a/internal/models/whisper/whisper_test.go b/internal/models/whisper/whisper_test.go
+index 8451d78..91c4088 100644
+--- a/internal/models/whisper/whisper_test.go
++++ b/internal/models/whisper/whisper_test.go
+@@ -58,6 +58,8 @@ func TestGetDownloadURL(t *testing.T) {
+ 	}{
+ 		{"base.en", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"},
+ 		{"tiny", "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"},
++		{"cohere-transcribe-2", "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/main/cohere-transcribe-2-q8_0.gguf"},
++		{"cohere-transcribe-2-nano", "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/main/cohere-transcribe-2-nano-q8_0.gguf"},
+ 		{"unknown", ""},
+ 	}
+ 
+@@ -108,8 +110,8 @@ func TestGetModel(t *testing.T) {
+ 
+ func TestListModels(t *testing.T) {
+ 	models := ListModels()
+-	if len(models) != 12 {
+-		t.Errorf("ListModels() returned %d models, want 12", len(models))
++	if len(models) != 14 {
++		t.Errorf("ListModels() returned %d models, want 14", len(models))
+ 	}
+ 
+ 	// verify known models exist
+@@ -118,7 +120,7 @@ func TestListModels(t *testing.T) {
+ 		ids[m.ID] = true
+ 	}
+ 
+-	expected := []string{"tiny.en", "base.en", "small.en", "medium.en", "tiny", "base", "small", "medium", "large-v1", "large-v2", "large-v3", "large-v3-turbo"}
++	expected := []string{"tiny.en", "base.en", "small.en", "medium.en", "tiny", "base", "small", "medium", "large-v1", "large-v2", "large-v3", "large-v3-turbo", "cohere-transcribe-2", "cohere-transcribe-2-nano"}
+ 	for _, id := range expected {
+ 		if !ids[id] {
+ 			t.Errorf("ListModels() missing model %s", id)
+@@ -128,8 +130,8 @@ func TestListModels(t *testing.T) {
+ 
+ func TestListMultilingualModels(t *testing.T) {
+ 	models := ListMultilingualModels()
+-	if len(models) != 8 {
+-		t.Errorf("ListMultilingualModels() returned %d models, want 8", len(models))
++	if len(models) != 10 {
++		t.Errorf("ListMultilingualModels() returned %d models, want 10", len(models))
+ 	}
+ 
+ 	for _, m := range models {
+diff --git a/internal/provider/whisper_cpp.go b/internal/provider/whisper_cpp.go
+index b733bd3..b7d41fc 100644
+--- a/internal/provider/whisper_cpp.go
++++ b/internal/provider/whisper_cpp.go
+@@ -36,11 +36,13 @@ func (p *WhisperCppProvider) Models() []Model {
+ 	result := make([]Model, 0, len(whisperModels))
+ 
+ 	for _, wm := range whisperModels {
+-		var langs []string
+-		if wm.Multilingual {
+-			langs = allLangs
+-		} else {
+-			langs = englishOnly
++		langs := wm.Languages
++		if langs == nil {
++			if wm.Multilingual {
++				langs = allLangs
++			} else {
++				langs = englishOnly
++			}
+ 		}
+ 
+ 		result = append(result, Model{
+@@ -68,6 +70,10 @@ func (p *WhisperCppProvider) Models() []Model {
+ 
+ func modelDescription(m whisper.ModelInfo) string {
+ 	switch m.ID {
++	case "cohere-transcribe-2":
++		return "Free/offline; Cohere Transcribe 2 (2B) through CrispASR, needs a GPU"
++	case "cohere-transcribe-2-nano":
++		return "Free/offline; Cohere Transcribe 2 Nano (0.45B) through CrispASR, CPU-friendly"
+ 	case "tiny.en":
+ 		return "Free/offline; fastest but low accuracy, good for weak hardware"
+ 	case "base.en":
+diff --git a/internal/provider/whisper_cpp_test.go b/internal/provider/whisper_cpp_test.go
+index f8aa646..c50adb4 100644
+--- a/internal/provider/whisper_cpp_test.go
++++ b/internal/provider/whisper_cpp_test.go
+@@ -1,6 +1,9 @@
+ package provider
+ 
+-import "testing"
++import (
++	"strings"
++	"testing"
++)
+ 
+ func TestWhisperCppProvider_GetProvider(t *testing.T) {
+ 	p := GetProvider("whisper-cpp")
+@@ -16,9 +19,9 @@ func TestWhisperCppProvider_Models(t *testing.T) {
+ 	p := &WhisperCppProvider{}
+ 	models := p.Models()
+ 
+-	// verify we have 12 models
+-	if len(models) != 12 {
+-		t.Errorf("expected 12 models, got %d", len(models))
++	// verify we have 14 models
++	if len(models) != 14 {
++		t.Errorf("expected 14 models, got %d", len(models))
+ 	}
+ 
+ 	// verify all models have required fields
+@@ -72,6 +75,30 @@ func TestWhisperCppProvider_EnglishOnlyModels(t *testing.T) {
+ 	}
+ }
+ 
++// The Cohere Transcribe models name their own languages instead of whisper's 57.
++func TestWhisperCppProvider_CohereTranscribeModels(t *testing.T) {
++	p := &WhisperCppProvider{}
++	for _, m := range p.Models() {
++		if !strings.HasPrefix(m.ID, "cohere-transcribe-") {
++			continue
++		}
++		if len(m.SupportedLanguages) != 14 {
++			t.Errorf("model %s: expected 14 languages, got %d", m.ID, len(m.SupportedLanguages))
++		}
++		for _, lang := range []string{"en", "de", "ja", "zh"} {
++			if !m.SupportsLanguage(lang) {
++				t.Errorf("model %s: SupportsLanguage(%q) should be true", m.ID, lang)
++			}
++		}
++		if m.SupportsLanguage("af") {
++			t.Errorf("model %s: SupportsLanguage(\"af\") should be false", m.ID)
++		}
++		if m.LocalInfo == nil || !strings.Contains(m.LocalInfo.DownloadURL, "cohere-transcribe-2") {
++			t.Errorf("model %s: expected a Cohere Transcribe download URL, got %+v", m.ID, m.LocalInfo)
++		}
++	}
++}
++
+ func TestWhisperCppProvider_MultilingualModels(t *testing.T) {
+ 	p := &WhisperCppProvider{}
+ 	models := p.Models()

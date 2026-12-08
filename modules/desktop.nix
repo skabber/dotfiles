@@ -27,6 +27,8 @@ in
   # Hyprland; the default session is unchanged. mkDefault so a host can opt
   # out.
   programs.pond.enable = lib.mkDefault true;
+  # Voice typing in that session (Mod+R): daemon, keybinds and ydotool.
+  programs.pond.hyprvoice.enable = lib.mkDefault true;
 
   services.xserver.videoDrivers = [ "amdgpu" ];
 
