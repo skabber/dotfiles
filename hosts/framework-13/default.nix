@@ -109,6 +109,9 @@
   # Power management for laptop
   powerManagement.enable = true;
 
+  # Disable WiFi power save (AX210: latency spikes + throughput fix)
+  networking.networkmanager.wifi.powersave = false;
+
   # Lid switch behavior
   services.logind.settings.Login = {
     HandleLidSwitch = "suspend";
