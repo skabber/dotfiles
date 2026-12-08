@@ -70,6 +70,13 @@
     asrThreads = 8;
   };
 
+  # Voice typing on the GPU: CrispASR runs Cohere Transcribe 2 through Vulkan
+  # (RADV).
+  programs.pond.hyprvoice = {
+    engine = "crispasr";
+    model = "cohere-transcribe-2";
+  };
+
   # Flatpak support
   flatpak.enable = true;
 
