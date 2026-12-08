@@ -124,6 +124,14 @@ stdenv.mkDerivation {
     # niri itself spawns this helper, outside pond-qs's PATH.
     substituteInPlace config/niri/shell/config.kdl \
       --replace-fail '"python3"' '"${pythonEnv}/bin/python3"'
+    # Optional drop-in for binds that NixOS modules add for session services on
+    # a host (programs.pond.hyprvoice): Home Manager links ~/.config/niri/
+    # local.kdl, and niri only warns while it is absent. cfg/ stays the user's.
+    substituteInPlace config/niri/config.kdl \
+      --replace-fail 'include "./shell/config.kdl"' 'include "./shell/config.kdl"
+
+// Host integration drop-in (written by the NixOS modules; may be absent)
+include "./local.kdl" optional=true'
     substituteInPlace plymouth/pond.plymouth \
       --replace-fail '/usr/share/plymouth/themes/pond' "$out/share/plymouth/themes/pond"
 

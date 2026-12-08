@@ -185,6 +185,13 @@
   # immurok BLE fingerprint auth (sudo / polkit prompts)
   services.immurok.enable = true;
 
+  # Voice typing on the GPU: CrispASR runs Cohere Transcribe 2 through Vulkan
+  # (RADV), about a second per utterance including the model load.
+  programs.pond.hyprvoice = {
+    engine = "crispasr";
+    model = "cohere-transcribe-2";
+  };
+
   # Service toggles
   ollama.enable = true;
   # Re-enabled 2026-08-24 (Ollama 0.32): FA was disabled in Feb (b0ecfd0) over
@@ -254,9 +261,6 @@
   # vLLM with ROCm + outlines-core version fix, scoped to avoid breaking other python3 packages (e.g. calibre)
   nixpkgs.overlays = [
     (final: prev: {
-      whisper-cpp = prev.whisper-cpp.overrideAttrs (old: {
-        doBuild = false;
-      });
       vllm-rocm = let
         python3 = prev.python3.override {
           packageOverrides = pyFinal: pyPrev: {

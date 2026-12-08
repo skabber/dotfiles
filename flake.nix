@@ -68,6 +68,13 @@
       url = "github:bflycomputer/pond-interface/f55da1332a490756dcf555d0c83fb3dea371be71";
       flake = false;
     };
+    # Source-only: packaged by pkgs/hyprvoice.nix. v1.0.2, the release the AUR
+    # package tracks. Upstream is archived (author moved to macOS), so expect
+    # to bump this to a fork rather than a newer tag.
+    hyprvoice = {
+      url = "github:LeonardoTrapani/hyprvoice/2b1c94824585f37df260b522e2c343fc1d58ef93";
+      flake = false;
+    };
   };
 
   outputs =
@@ -86,6 +93,7 @@
       delta,
       grayboard,
       pond-interface,
+      hyprvoice,
       ...
     }:
     let
@@ -96,7 +104,7 @@
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
 
       inherit (import ./lib/mkHost.nix {
-        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard pond-interface;
+        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard pond-interface hyprvoice;
       }) mkHost;
     in
     {
@@ -104,7 +112,9 @@
         proton-drive-cli = pkgs.callPackage ./pkgs/proton-drive-cli.nix { };
         default = pkgs.callPackage ./pkgs/proton-drive-cli.nix { };
         pond-interface = pkgs.callPackage ./pkgs/pond-interface.nix { inherit pond-interface; };
+        hyprvoice = pkgs.callPackage ./pkgs/hyprvoice.nix { inherit hyprvoice; };
         vicinae-pond = pkgs.callPackage ./pkgs/vicinae-pond.nix { };
+        crispasr = pkgs.callPackage ./pkgs/crispasr.nix { };
       };
 
       nixosConfigurations = {
