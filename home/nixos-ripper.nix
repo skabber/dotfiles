@@ -48,7 +48,7 @@
     rpi-imager
     via
     dualsensectl
-    nvtopPackages.amd
+    nvtop
 
     # Terminal & shell
     warp-terminal

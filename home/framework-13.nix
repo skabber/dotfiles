@@ -37,7 +37,7 @@
     framework-tool
     via
     dualsensectl
-    nvtopPackages.amd
+    nvtop
 
     # Terminal
     warp-terminal

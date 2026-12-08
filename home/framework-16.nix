@@ -42,7 +42,7 @@
     framework-tool
     inputmodule-control
     via
-    nvtopPackages.amd
+    nvtop
     system76-keyboard-configurator
     dualsensectl
 
