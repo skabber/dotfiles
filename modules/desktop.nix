@@ -23,6 +23,11 @@ in
 {
   imports = [ ./desktop-base.nix ambxst.nixosModules.default ];
 
+  # Ambxst 1.4.2's module defaults the package via `pkgs.system`, a deprecated
+  # alias that warns on every eval; a plain definition outranks its mkDefault,
+  # so the stale default is never forced.
+  programs.ambxst.package = ambxst.packages.${pkgs.stdenv.hostPlatform.system}.default;
+
   # Pond desktop (niri + Quickshell shell) as a second session next to
   # Hyprland; the default session is unchanged. mkDefault so a host can opt
   # out.
