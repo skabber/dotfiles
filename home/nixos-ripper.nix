@@ -2,22 +2,9 @@
 {
   config,
   pkgs,
-  lib,
   ...
 }:
 
-let
-  modelDir = "/home/jay/models/cohere-transcribe-2.0-GGUF";
-  cohere-transcribe = pkgs.writeShellScriptBin "cohere-transcribe" ''
-    model=${modelDir}/cohere-transcribe-2-q8_0.gguf
-    if [ ! -f "$model" ]; then
-      echo "cohere-transcribe: $model missing — fetch it once with:" >&2
-      echo "  hf download cstr/cohere-transcribe-2.0-GGUF cohere-transcribe-2-q8_0.gguf --local-dir ${modelDir}" >&2
-      exit 1
-    fi
-    exec ${lib.getExe pkgs.crispasr} -m "$model" "$@"
-  '';
-in
 {
   imports = [
     ./common.nix

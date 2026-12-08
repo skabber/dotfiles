@@ -39,6 +39,7 @@ modules/pond.nix       # Pond desktop (niri + Pond's Quickshell shell); option o
 modules/services/*.nix # each is a NixOS module with `enable` option
 pkgs/pond-interface.nix  # Pond shell/lock screen QML + native QML plugins behind the pond-qs launcher
 pkgs/hyprvoice.nix       # voice typing daemon for the Pond session (Mod+R); unit + binds live in modules/pond.nix; + hyprvoice-cohere-transcribe.patch
+pkgs/cohere-transcribe.nix  # CrispASR bound to the Cohere Transcribe 2 GGUF under ~/models (fetched per host, never in the store); hyprvoice hard-links the same file
 pkgs/vicinae-pond.nix    # bflycomputer's vicinae fork (Pond themes) — opt-in via programs.pond.vicinaePackage
 home/common.nix        # shared user packages, git, starship, direnv
 home/<hostname>.nix    # host-specific user packages
