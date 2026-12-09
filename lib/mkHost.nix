@@ -18,7 +18,6 @@
   nixpkgs-libreoffice,
   nixpkgs-calibre,
   nixpkgs-opencode,
-  nixpkgs-kernel,
   home-manager,
   system,
   ambxst,
@@ -47,9 +46,6 @@ let
   #   under python 3.14 (breaks calibre's speech TTS at runtime, not just its
   #   tests). This rev ships calibre 9.15.0 — what the system already runs.
   #   Drop when unstable builds calibre green again.
-  # - linuxPackages/linux-firmware: 7.3.4 + 20261019 from nixos-unstable
-  #   1a08097f — 7.3.5+ never returns from s2idle on framework-13 (see
-  #   flake.nix). Hosts opt in via boot.kernelPackages / hardware.firmware.
   pinnedPackagesOverlay =
     final: _prev:
     {
@@ -60,8 +56,6 @@ let
       # drifted past (see flake.nix) — evaluate the fixed package.nix from
       # master c399e1b against the main tree so only opencode rebuilds.
       opencode = final.callPackage (nixpkgs-opencode + "/pkgs/by-name/op/opencode/package.nix") { };
-      linuxPackagesPinned = nixpkgs-kernel.legacyPackages.${system}.linuxPackages_latest;
-      linuxFirmwarePinned = nixpkgs-kernel.legacyPackages.${system}.linux-firmware;
     };
 
   # paperless-ngx 3.1.3's test_consumer.py::TestConsumer::testNormalOperation

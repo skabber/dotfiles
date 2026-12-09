@@ -30,13 +30,6 @@
     # against the main nixpkgs, so only opencode itself rebuilds. Drop this
     # input + overlay once unstable contains c399e1b.
     nixpkgs-opencode.url = "github:NixOS/nixpkgs/c399e1b7fb90789e3e032784ef8ad98ba9907169";
-    # framework-13 (Ryzen AI 300) suspends reliably on linuxPackages_latest
-    # 7.3.4 and hangs on every s2idle from 7.3.5 on: the journal stops at "PM:
-    # suspend entry", nothing reaches pstore, and pcie_port_pm=off was ruled
-    # out. The same bump moved linux-firmware 20261019 → 20261124, so both
-    # come from this rev (lib/mkHost.nix). framework-16 shares the kernel.
-    # Drop when a kernel that suspends on this board lands in unstable.
-    nixpkgs-kernel.url = "github:NixOS/nixpkgs/1a08097fc1ed85575db39763b2c4a5d8970a37ba";
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -91,7 +84,6 @@
       nixpkgs-libreoffice,
       nixpkgs-calibre,
       nixpkgs-opencode,
-      nixpkgs-kernel,
       home-manager,
       kokoro-fastapi-nix,
       wallbag-rust,
@@ -112,7 +104,7 @@
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
 
       inherit (import ./lib/mkHost.nix {
-        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode nixpkgs-kernel home-manager system ambxst delta grayboard pond-interface hyprvoice;
+        inherit self nixpkgs nixpkgs-libreoffice nixpkgs-calibre nixpkgs-opencode home-manager system ambxst delta grayboard pond-interface hyprvoice;
       }) mkHost;
     in
     {

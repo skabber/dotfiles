@@ -280,22 +280,6 @@
         "type": "github"
       }
     },
-    "nixpkgs-kernel": {
-      "locked": {
-        "lastModified": 1794750194,
-        "narHash": "sha256-c6ZxSsG1c2luSrbESFfp9Jq2pSVhGst2to4aIzt2Nes=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "1a08097fc1ed85575db39763b2c4a5d8970a37ba",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "1a08097fc1ed85575db39763b2c4a5d8970a37ba",
-        "type": "github"
-      }
-    },
     "nixpkgs-libreoffice": {
       "locked": {
         "lastModified": 1795963614,
@@ -424,7 +408,6 @@
         "kokoro-fastapi-nix": "kokoro-fastapi-nix",
         "nixpkgs": "nixpkgs_4",
         "nixpkgs-calibre": "nixpkgs-calibre",
-        "nixpkgs-kernel": "nixpkgs-kernel",
         "nixpkgs-libreoffice": "nixpkgs-libreoffice",
         "nixpkgs-opencode": "nixpkgs-opencode",
         "pain": "pain",
