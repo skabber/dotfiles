@@ -90,14 +90,18 @@
     package = null;
   };
 
+  # 7.3.4: 7.3.5+ never returns from s2idle on this board (journal ends at
+  # "PM: suspend entry"); firmware from the same rev so the suspend path
+  # matches the last good build. mkBefore wins file collisions over the
+  # current snapshot that enableRedistributableFirmware still pulls in.
+  boot.kernelPackages = pkgs.linuxPackagesPinned;
+  hardware.firmware = lib.mkBefore [ pkgs.linuxFirmwarePinned ];
+
   # Framework 13 specific kernel params
   boot.kernelParams = [
     "ttm.pages_limit=23068672"
     "button.lid_init_state=open"
     "resume=UUID=e04ba30f-d12b-46a9-9a10-de2e44f627a8"  # swap partition, for hibernate
-    # AX210 gets stuck in D3cold after s2idle (root port link retrain fails);
-    # keep PCIe port power management off so the link survives suspend
-    "pcie_port_pm=off"
   ];
 
   # Magic SysRq for recovery from GPU/sleep lockups (Alt+SysRq+REISUB)
@@ -151,6 +155,22 @@
   services.udev.extraRules = ''
     # Framework Laptop 13 - LED Matrix
     SUBSYSTEMS=="usb", ATTRS{idVendor}=="32ac", ATTRS{idProduct}=="0020", MODE="0660", TAG+="uaccess"
+    # AX210 (under root port 0000:00:02.3) loses power in D3cold and comes
+    # back unreadable; keep card and port out of D3cold. pcie_port_pm=off did
+    # this for every root port — iGPU and USB4 included, pinned in D0 across
+    # s2idle — and the machine hung on every suspend from kernel 7.3.5 on.
+    SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x2725", ATTR{d3cold_allowed}="0"
+    SUBSYSTEM=="pci", KERNEL=="0000:00:02.3", ATTR{d3cold_allowed}="0"
+  '';
+
+  # If the card still comes back with its link down (config space reads all
+  # ones), re-enumerate its root port so iwlwifi probes it afresh.
+  powerManagement.resumeCommands = ''
+    id=$(${pkgs.coreutils}/bin/od -An -tx4 -N4 /sys/bus/pci/devices/0000:c0:00.0/config 2>/dev/null | ${pkgs.coreutils}/bin/tr -d ' \n' || true)
+    if [ "$id" != "27258086" ]; then
+      echo 1 > /sys/bus/pci/devices/0000:00:02.3/remove
+      echo 1 > /sys/bus/pci/rescan
+    fi
   '';
 
   # Fingerprint
