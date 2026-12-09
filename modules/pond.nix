@@ -291,7 +291,15 @@ in
       systemd.user.services = {
         hyprvoice = {
           description = "Hyprvoice voice typing daemon";
-          after = [ "pipewire.service" ];
+          # After=graphical-session.target although the target wants this unit:
+          # niri imports WAYLAND_DISPLAY and DISPLAY into the user manager just
+          # before starting the target, so a unit with no ordering comes up
+          # first and gets neither. ydotool needs none, but hyprvoice's wtype
+          # and clipboard fallbacks are Wayland clients.
+          after = [
+            "pipewire.service"
+            "graphical-session.target"
+          ];
           wants = [ "pipewire.service" ];
           wantedBy = [ "graphical-session.target" ];
           unitConfig.ConditionEnvironment = [ "XDG_CURRENT_DESKTOP=niri" ];
