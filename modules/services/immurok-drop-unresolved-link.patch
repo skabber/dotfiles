@@ -1,0 +1,61 @@
+diff --git a/crates/immurok-daemon/src/ble.rs b/crates/immurok-daemon/src/ble.rs
+index 3a812c4..944c5ab 100644
+--- a/crates/immurok-daemon/src/ble.rs
++++ b/crates/immurok-daemon/src/ble.rs
+@@ -75,6 +75,18 @@ pub async fn run(coordinator: Arc<Coordinator>, mut cmd_rx: mpsc::Receiver<BleCo
+                     ghost_streak
+                 );
+             }
++        } else if verdict == LinkVerdict::Unresolved {
++            // BlueZ connected the device but its GATT services never resolved.
++            // Connect() is a no-op on a link BlueZ already calls connected, so
++            // every retry below finds the same half-open link and fails
++            // identically — the daemon stays "Disconnected" (and every PAM
++            // AUTH is denied with NOT_CONNECTED) until something else tears
++            // the link down. A fresh Disconnect() + Connect() resolves the
++            // services in under a second; do that here.
++            warn!("BlueZ reports the device connected but its GATT services never resolved — dropping the half-open link");
++            drop_ghost_link().await;
++            backoff_secs = BLE_RECONNECT_INTERVAL_SECS;
++            ghost_streak = 0;
+         } else {
+             ghost_streak = 0;
+         }
+@@ -121,12 +133,18 @@ enum LinkVerdict {
+     /// Every GATT operation said the link was gone. If BlueZ still reports the
+     /// device as connected, that report cannot be true.
+     Ghost,
++    /// BlueZ reports `Connected` but `ServicesResolved` never became true (no
++    /// GATT operation was ever attempted, so not a ghost). The link is just
++    /// as dead: it has to be torn down before a retry can build a real one.
++    Unresolved,
+ }
+ 
+ /// Classify a finished session from how it ended. `None` = ended cleanly.
+ fn classify_session_end(err: Option<&str>) -> LinkVerdict {
+     match err {
+         Some(msg) if is_link_lost_error(msg) => LinkVerdict::Ghost,
++        // The text find_immurok_device_path returns after its resolve wait.
++        Some(msg) if msg.contains("GATT services did not resolve") => LinkVerdict::Unresolved,
+         _ => LinkVerdict::Trust,
+     }
+ }
+@@ -2307,6 +2325,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_session_that_never_resolved_gatt_services_is_unresolved() {
++        // The exact text find_immurok_device_path returns when BlueZ says
++        // Connected but ServicesResolved stays false for the whole wait.
++        assert_eq!(
++            classify_session_end(Some(
++                "immurok IK-1 (D0:0C:5E:86:34:54) is connected but its GATT services did not resolve within 5s"
++            )),
++            LinkVerdict::Unresolved
++        );
++    }
++
+     #[test]
+     fn ordinary_session_ends_leave_bluez_trusted() {
+         assert_eq!(classify_session_end(None), LinkVerdict::Trust);

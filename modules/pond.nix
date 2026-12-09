@@ -105,6 +105,20 @@ let
     done
     exec ${hyprvoicePkg}/bin/hyprvoice model download ${hyprvoice.model}
   '';
+
+  # Seeded once; Pond's settings panel (System → Lock & sleep) owns the file
+  # from then on. Pond's own defaults are "never" for all three, so without
+  # this the Pond session has no idle handling now that hypridle is
+  # Hyprland-only (modules/desktop.nix). Battery mirrors config/hypr/
+  # hypridle.conf; on AC nothing suspends.
+  idleSeed = pkgs.writeText "pond-idle.json" (builtins.toJSON {
+    pluggedIn.lock = 600;
+    pluggedIn.display = 1200;
+    pluggedIn.sleep = 0;
+    battery.lock = 300;
+    battery.display = 300;
+    battery.sleep = 900;
+  });
 in
 {
   options.programs.pond = {
@@ -262,6 +276,15 @@ in
                 $DRY_RUN_CMD cp "$f" "$target"
               fi
             done
+          '';
+
+          # Same convention: the panel rewrites the file, so the seed must be
+          # a writable copy, not a store symlink.
+          home.activation.seedPondIdle = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            target="$HOME/.config/pond-interface/idle.json"
+            if [ ! -e "$target" ]; then
+              $DRY_RUN_CMD install -D -m 644 ${idleSeed} "$target"
+            fi
           '';
         };
     })
