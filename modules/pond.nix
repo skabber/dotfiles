@@ -229,6 +229,20 @@ in
         };
       };
 
+      # vicinae-file-indexer walks $HOME — the rclone FUSE mount included — and
+      # a readdir it has pending on a FUSE daemon the sleep path then freezes
+      # leaves it in D state: the user.slice freeze times out (60s), the kernel
+      # refuses to suspend (2 x 20s) and resuspend-if-untouched tries again.
+      # The unit is KillMode=process, so a stop leaves the sidecar behind.
+      powerManagement.enable = lib.mkDefault true;
+      powerManagement.powerDownCommands = ''
+        ${pkgs.systemd}/bin/systemctl --user -M jay@ stop vicinae.service || true
+        ${pkgs.procps}/bin/pkill -u jay -TERM -f vicinae-file-indexer || true
+      '';
+      powerManagement.resumeCommands = ''
+        ${pkgs.systemd}/bin/systemctl --user -M jay@ start vicinae.service || true
+      '';
+
       # niri resolves `include "./x.kdl"` relative to the including file's
       # directory even through a symlink, so the store config pulls in the
       # user's cfg/ and the immutable store shell/ side by side. Seeding is
