@@ -71,7 +71,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "pond-interface";
-  version = "unstable-2026-12-03";
+  version = "unstable-2026-12-08";
   src = pond-interface;
 
   nativeBuildInputs = [

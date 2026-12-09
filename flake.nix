@@ -63,9 +63,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Source-only: packaged by pkgs/pond-interface.nix. Pinned to the rev the
-    # pond-shell / pond-lockscreen / pond-wallpaper PKGBUILDs track.
+    # pond-shell PKGBUILD tracks (lockscreen/wallpaper still sit on f55da13).
     pond-interface = {
-      url = "github:bflycomputer/pond-interface/f55da1332a490756dcf555d0c83fb3dea371be71";
+      url = "github:bflycomputer/pond-interface/7438954f7788082409d0ceb2b57d25d84a77cb7c";
       flake = false;
     };
     # Source-only: packaged by pkgs/hyprvoice.nix. v1.0.2, the release the AUR
