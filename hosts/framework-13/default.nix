@@ -77,6 +77,20 @@
     model = "cohere-transcribe-2";
   };
 
+  # Built-in mics: analog inputs on the ALC285 codec (card pci-0000:c1:00.6).
+  # The SoC's ACP DMIC card (acp-pdm-mach) enumerates but its capture is stuck
+  # at -FS, and the generic HDA UCM assumes the opposite: it makes the dead DMIC
+  # the default Mic1 and ranks the codec's phantom headset jack above its own
+  # internal mic. The legacy ACP profile set gets both right (internal mic 89
+  # > headset 88). Route volume 35% = Capture +30 dB, Boost 0; 100% is +60 dB
+  # and clips room tone (WirePlumber remembers the route volume in its state).
+  services.pipewire.wireplumber.extraConfig."50-framework13-internal-mic"."monitor.alsa.rules" = [
+    {
+      matches = [ { "device.name" = "alsa_card.pci-0000_c1_00.6"; } ];
+      actions."update-props"."api.alsa.use-ucm" = false;
+    }
+  ];
+
   # Flatpak support
   flatpak.enable = true;
 
