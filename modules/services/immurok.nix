@@ -44,6 +44,13 @@ let
 
     cargoHash = "sha256-iohheKYsPlw+LuZVz+900Adbr22RM4/Yqtn6K2d3oSA=";
 
+    # The daemon never tears down a link BlueZ reports as Connected whose GATT
+    # services never resolved (Connect() is a no-op on it), so a connect race
+    # at boot leaves every retry on the same dead link and every sudo/polkit
+    # AUTH denied NOT_CONNECTED until something else disconnects the device.
+    # Drop once app-linux-rs handles it (patched: ble.rs run loop + tests).
+    patches = [ ./immurok-drop-unresolved-link.patch ];
+
     nativeBuildInputs = with pkgs; [
       gobject-introspection
       pkg-config
