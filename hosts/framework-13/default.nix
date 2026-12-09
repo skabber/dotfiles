@@ -90,13 +90,6 @@
     package = null;
   };
 
-  # 7.3.4: 7.3.5+ never returns from s2idle on this board (journal ends at
-  # "PM: suspend entry"); firmware from the same rev so the suspend path
-  # matches the last good build. mkBefore wins file collisions over the
-  # current snapshot that enableRedistributableFirmware still pulls in.
-  boot.kernelPackages = pkgs.linuxPackagesPinned;
-  hardware.firmware = lib.mkBefore [ pkgs.linuxFirmwarePinned ];
-
   # Framework 13 specific kernel params
   boot.kernelParams = [
     "ttm.pages_limit=23068672"
@@ -155,22 +148,37 @@
   services.udev.extraRules = ''
     # Framework Laptop 13 - LED Matrix
     SUBSYSTEMS=="usb", ATTRS{idVendor}=="32ac", ATTRS{idProduct}=="0020", MODE="0660", TAG+="uaccess"
-    # AX210 (under root port 0000:00:02.3) loses power in D3cold and comes
-    # back unreadable; keep card and port out of D3cold. pcie_port_pm=off did
-    # this for every root port — iGPU and USB4 included, pinned in D0 across
-    # s2idle — and the machine hung on every suspend from kernel 7.3.5 on.
-    SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x2725", ATTR{d3cold_allowed}="0"
-    SUBSYSTEM=="pci", KERNEL=="0000:00:02.3", ATTR{d3cold_allowed}="0"
   '';
 
-  # If the card still comes back with its link down (config space reads all
-  # ones), re-enumerate its root port so iwlwifi probes it afresh.
+  # The AX210 under root port 0000:00:02.3 must be allowed to reach D3cold at
+  # suspend: the SoC's s0i3 entry hangs whenever that slot stays powered. Every
+  # suspend hung with pcie_port_pm=off (port pinned in D0) and with
+  # d3cold_allowed=0 (D3hot), on kernels 7.3.4–7.3.6 alike; every suspend
+  # resumed without them. Older iwlwifi firmware (89.b20dcd1f, linux-firmware
+  # 20261019) came back with the card's PHY down ("retraining failed", config
+  # space all ones, a plain rescan finds nothing); 89.a67023b2 survives it.
+  # This is the safety net should a future firmware regress: hot-reset the
+  # slot and re-enumerate it until it answers. Async so resume never blocks.
   powerManagement.resumeCommands = ''
-    id=$(${pkgs.coreutils}/bin/od -An -tx4 -N4 /sys/bus/pci/devices/0000:c0:00.0/config 2>/dev/null | ${pkgs.coreutils}/bin/tr -d ' \n' || true)
-    if [ "$id" != "27258086" ]; then
-      echo 1 > /sys/bus/pci/devices/0000:00:02.3/remove
-      echo 1 > /sys/bus/pci/rescan
-    fi
+    ${pkgs.systemd}/bin/systemd-run --collect --no-block --unit=ax210-recover ${
+      pkgs.writeShellScript "ax210-recover" ''
+        set -u
+        port=/sys/bus/pci/devices/0000:00:02.3
+        card=/sys/bus/pci/devices/0000:c0:00.0
+        alive() { [ "$( ${pkgs.coreutils}/bin/od -An -tx4 -N4 $card/config 2>/dev/null | ${pkgs.coreutils}/bin/tr -d ' \n')" = "27258086" ]; }
+        for attempt in 1 2 3 4 5 6; do
+          alive && exit 0
+          echo 1 > $port/reset_subordinate 2>/dev/null || true
+          ${pkgs.coreutils}/bin/sleep 1
+          [ -e $card ] && echo 1 > $port/remove
+          echo 1 > /sys/bus/pci/rescan
+          alive && { echo "AX210 back on attempt $attempt"; exit 0; }
+          ${pkgs.coreutils}/bin/sleep 2
+        done
+        echo "AX210 still dead after reset + rescan; needs a reboot"
+        exit 1
+      ''
+    } || true
   '';
 
   # Fingerprint
