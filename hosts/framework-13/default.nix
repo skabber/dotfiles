@@ -39,12 +39,17 @@
   ollama.autoStart = false;  # on-demand only: systemctl start ollama
 
   # llama.cpp (unsloth fork) with MTP speculative decoding — replaces
-  # LM Studio's runtime for qwen3.8-flash-next on port 1234 (~1.5x tok/s;
-  # LM Studio's own server must stay stopped to avoid the port clash)
+  # LM Studio's runtime for Qwen4-35B-A3B on port 1234 (LM Studio's own
+  # server must stay stopped to avoid the port clash)
   llama-mtp = {
     enable = true;
-    model = "/home/jay/.lmstudio/models/unsloth/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf";
-    draftModel = "/home/jay/.lmstudio/mtp/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf";
+    model = "/home/jay/.lmstudio/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+    gpuLayers = 999;
+    extraArgs = [
+      "--load-mode" "mmap"
+      "--lazy-mode" "on"
+      "-ot" "per_layer_token_embd=CPU"
+    ];
   };
 
   # MOSS-Transcribe-Diarize (speaker-diarized transcription, ROCm)
