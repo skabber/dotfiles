@@ -74,6 +74,14 @@ stdenv.mkDerivation {
   version = "unstable-2026-12-08";
   src = pond-interface;
 
+  # Touch-to-unlock: upstream has no fingerprint support, so the patch adds a
+  # fprintd client to Pond.System that claims the reader while the lock is held,
+  # a fingerprint entry into the lock screen's auth flow, a "Unlock with
+  # fingerprint" toggle (System → Lock & sleep) and the reader's status line
+  # under the lock grid. pam_fprintd cannot do this: its verify window only
+  # opens after a password was submitted.
+  patches = [ ./pond-interface-fingerprint.patch ];
+
   nativeBuildInputs = [
     cmake
     ninja
@@ -118,6 +126,10 @@ stdenv.mkDerivation {
       --replace-fail '"Open Terminal: Kitty" { spawn "kitty"; }' '"Open Terminal: Ghostty" { spawn "ghostty"; }'
     substituteInPlace config/niri/cfg/rules.kdl \
       --replace-fail 'app-id="kitty"' 'app-id="com.mitchellh.ghostty"'
+    # Pond disables saving screenshots to disk (clipboard + sidebar preview
+    # only); restore niri's default, where the grim binds on Hyprland save too.
+    substituteInPlace config/niri/cfg/misc.kdl \
+      --replace-fail 'screenshot-path null' 'screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"'
     substituteInPlace shell/settings/system/control.py \
       --replace-fail '/usr/share/X11/xkb/rules/' '${xkeyboard_config}/share/X11/xkb/rules/' \
       --replace-fail '/usr/share/zoneinfo/zone.tab' '${tzdata}/share/zoneinfo/zone.tab'
