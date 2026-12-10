@@ -66,10 +66,10 @@ index b95ba49..8df923f 100644
      signal compositorRequested(int index)
 diff --git a/lockscreen/frontend/system/Fingerprint.h b/lockscreen/frontend/system/Fingerprint.h
 new file mode 100644
-index 0000000..8f3eeaa
+index 0000000..6789830
 --- /dev/null
 +++ b/lockscreen/frontend/system/Fingerprint.h
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,328 @@
 +#pragma once
 +
 +#include <QDBusConnection>
@@ -144,10 +144,12 @@ index 0000000..8f3eeaa
 +    }
 +    ~Fingerprint() override {
 +        // fprintd drops the claim when the client vanishes, but stop the verify
-+        // first so the next claimant (sudo, polkit) finds an idle device.
++        // first so the next claimant (sudo, polkit) finds an idle device. A
++        // Claim still in flight lands after we are gone, so it gets its
++        // Release right behind it.
 +        if (m_verifying)
 +            send("VerifyStop");
-+        if (m_claimed)
++        if (m_claimed || m_claiming)
 +            send("Release");
 +    }
 +    bool available() const { return m_available; }
@@ -180,8 +182,16 @@ index 0000000..8f3eeaa
 +        if (sleeping == m_sleeping)
 +            return;
 +        m_sleeping = sleeping;
-+        // The reader does not survive suspend: whatever was claimed before is
-+        // stale, so begin again rather than trust the verify in flight.
++        if (sleeping) {
++            // Leave the claim and the run alone: cancelling and closing are USB
++            // transactions, and one caught by the suspend never completes,
++            // which leaves fprintd unable to open the reader again.
++            m_rearm.stop();
++            m_notice.stop();
++            return;
++        }
++        // Nothing of the run survived the suspend; stop it while the reader
++        // answers again, then begin anew.
 +        stop();
 +        arm();
 +    }
@@ -249,14 +259,25 @@ index 0000000..8f3eeaa
 +        const auto epoch = m_epoch;
 +        watch(device("Claim", {QString()}), [this, epoch](const QDBusPendingCall &call) {
 +            m_claiming = false;
-+            if (epoch != m_epoch)
-+                return;
 +            QDBusPendingReply<> reply(call);
++            // stop() ran while this was in flight: fprintd may have completed
++            // it anyway, and it would refuse this connection's next Claim.
++            if (epoch != m_epoch) {
++                if (!reply.isError())
++                    send("Release");
++                // Or wake got here first: the reader was given back, take it.
++                arm();
++                return;
++            }
 +            // sudo or a polkit prompt may be holding the reader for a moment,
 +            // and right after resume it may not be back yet. Only PolicyKit
 +            // saying no is final.
 +            if (reply.isError()) {
 +                if (reply.error().name() != permissionDenied && ++m_claimRetries < maxClaimRetries) {
++                    // A run cut short can leave fprintd holding a claim for
++                    // this connection; Release is refused unless it is ours.
++                    if (reply.error().name() == alreadyInUse && m_claimRetries == 1)
++                        send("Release");
 +                    qCDebug(logFingerprint) << "claim failed, trying again:" << reply.error().message();
 +                    QTimer::singleShot(claimDelay, this, &Fingerprint::claim);
 +                } else {
@@ -267,14 +288,15 @@ index 0000000..8f3eeaa
 +            }
 +            m_claimRetries = 0;
 +            m_claimed = true;
-+            verify();
++            if (!m_sleeping)
++                verify();
 +        });
 +    }
 +    void verify() {
 +        const auto epoch = m_epoch;
 +        setVerifying(true);
 +        watch(device("VerifyStart", {QStringLiteral("any")}), [this, epoch](const QDBusPendingCall &call) {
-+            if (epoch != m_epoch)
++            if (epoch != m_epoch || m_sleeping)
 +                return;
 +            QDBusPendingReply<> reply(call);
 +            if (reply.isError()) {
@@ -346,6 +368,7 @@ index 0000000..8f3eeaa
 +    static constexpr auto managerPath = "/net/reactivated/Fprint/Manager";
 +    static constexpr auto managerInterface = "net.reactivated.Fprint.Manager";
 +    static constexpr auto deviceInterface = "net.reactivated.Fprint.Device";
++    static constexpr auto alreadyInUse = "net.reactivated.Fprint.Error.AlreadyInUse";
 +    static constexpr auto permissionDenied = "net.reactivated.Fprint.Error.PermissionDenied";
 +    static constexpr auto noEnrolledPrints = "net.reactivated.Fprint.Error.NoEnrolledPrints";
 +    static constexpr auto login1 = "org.freedesktop.login1";
