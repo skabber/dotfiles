@@ -43,6 +43,7 @@
   # server must stay stopped to avoid the port clash)
   llama-mtp = {
     enable = true;
+    stopOnSleep = true;
     model = "/home/jay/.lmstudio/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
     gpuLayers = 999;
     extraArgs = [

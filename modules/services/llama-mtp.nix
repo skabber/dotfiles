@@ -87,6 +87,8 @@ in
       description = "Start the service automatically at boot.";
     };
 
+    stopOnSleep = mkEnableOption "stopping the server before the system sleeps and starting it again after resume";
+
     openFirewall = mkOption {
       type = types.bool;
       default = false;
@@ -161,6 +163,24 @@ in
         TimeoutStartSec = "15min";
         TimeoutStopSec = "60s";
       };
+    };
+
+    powerManagement = mkIf cfg.stopOnSleep {
+      powerDownCommands = ''
+        state=$(${pkgs.systemd}/bin/systemctl is-active llama-mtp.service || true)
+        case "$state" in
+          active | activating)
+            ${pkgs.coreutils}/bin/touch /run/llama-mtp-resume
+            ${pkgs.systemd}/bin/systemctl stop llama-mtp.service || true
+            ;;
+        esac
+      '';
+      resumeCommands = ''
+        if [ -e /run/llama-mtp-resume ]; then
+          ${pkgs.coreutils}/bin/rm -f /run/llama-mtp-resume
+          ${pkgs.systemd}/bin/systemctl start llama-mtp.service || true
+        fi
+      '';
     };
 
     networking.firewall = mkIf cfg.openFirewall {
