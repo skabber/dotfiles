@@ -189,7 +189,9 @@ in
       environment.etc."xdg/quickshell/pond-shell".source = "${cfg.package}/share/pond-interface/shell";
 
       # The lock screen authenticates through this service (POND_PAM_SERVICE,
-      # set by pond-qs). Password only, like hyprlock above.
+      # set by pond-qs). Password only, like hyprlock above. A fingerprint
+      # skips it: the reader through fprintd, immurok through logind's Unlock
+      # signal (pkgs/pond-interface-fingerprint.patch).
       security.pam.services.pond-lock = {
         fprintAuth = false;
       };

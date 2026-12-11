@@ -13,7 +13,9 @@
 #   detection still works (the generated /etc/pam.d files contain the rule).
 # - The daemon runs as a dedicated `immurok` system user (pairing state in
 #   /var/lib/immurok, sockets in /run/immurok), matching upstream.
-# - Screen-unlock needs the locker to set logind's LockedHint (GNOME does).
+# - Screen-unlock needs the locker to set logind's LockedHint (GNOME does;
+#   niri does for Pond) and honor `loginctl unlock-session`, which Pond's
+#   lock screen does through pkgs/pond-interface-fingerprint.patch.
 # - Device setup: launch `immurok-gui` (or `immurok-cli tui`) once and follow
 #   the wizard; pairing data survives rebuilds.
 
