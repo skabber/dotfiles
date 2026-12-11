@@ -217,11 +217,15 @@ include "./local.kdl" optional=true'
     chmod 755 "$out/libexec/pond/bin/pm"
 
     # keybinds.py dlopen()s libxkbcommon by soname to translate key names.
+    # Qt reads QML2_IMPORT_PATH before QML_IMPORT_PATH, and NixOS lists every
+    # system package's qml dir there — the system-path copy of this package
+    # included — so the package's own plugins have to lead both.
     makeWrapper ${quickshell}/bin/quickshell "$out/bin/pond-qs" \
       --set POND_PAM_SERVICE pond-lock \
       --set PYTHONDONTWRITEBYTECODE 1 \
       --prefix PATH : "$out/libexec/pond/bin" \
       --prefix PATH : "${runtimePath}" \
+      --prefix QML2_IMPORT_PATH : "$out/${kdePackages.qtbase.qtQmlPrefix}" \
       --prefix QML_IMPORT_PATH : "$out/${kdePackages.qtbase.qtQmlPrefix}" \
       --prefix NIXPKGS_QT6_QML_IMPORT_PATH : "$out/${kdePackages.qtbase.qtQmlPrefix}" \
       --prefix LD_LIBRARY_PATH : "${libxkbcommon}/lib"
