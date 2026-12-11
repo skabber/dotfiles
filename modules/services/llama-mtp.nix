@@ -120,6 +120,9 @@ in
         Type = "exec";
         User = cfg.user;
         SupplementaryGroups = [ "video" "render" ];
+        ExecStop = [
+          "-+${pkgs.iproute2}/bin/ss -K state established state fin-wait-1 state fin-wait-2 \"( sport = :${toString cfg.port} )\""
+        ];
         ExecStartPre = pkgs.writeShellScript "llama-mtp-wait-port" ''
           for _ in $(${pkgs.coreutils}/bin/seq 1 70); do
             ${pkgs.iproute2}/bin/ss -H -tan state time-wait "( sport = :${toString cfg.port} )" | ${pkgs.gnugrep}/bin/grep -q . || exit 0
