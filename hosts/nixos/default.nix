@@ -2,10 +2,13 @@
 { config, pkgs, lib, ... }:
 
 {
+  services.orca-server.enable = true;
+
   imports = [
     ./hardware-configuration.nix
     ../../modules/common.nix
     ../../modules/desktop-nvidia.nix
+    ../../modules/services/orca-server.nix
     # ../../modules/services/aixle-flow.nix
     ../../modules/services/k3s.nix
     ../../modules/services/sunshine.nix

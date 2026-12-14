@@ -2,10 +2,13 @@
 { config, pkgs, lib, ... }:
 
 {
+  services.orca-server.enable = true;
+
   imports = [
     ./hardware-configuration.nix
     ../../modules/common.nix
     ../../modules/desktop.nix
+    ../../modules/services/orca-server.nix
     ../../modules/rocm-dev.nix
     ../../modules/services/ollama.nix
     ../../modules/services/gpu-status.nix
