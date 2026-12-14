@@ -24,7 +24,7 @@ in
           export PATH="$HOME/.local/bin:/etc/profiles/per-user/jay/bin:/run/current-system/sw/bin:$PATH"
           ip=$(${pkgs.tailscale}/bin/tailscale ip -4)
           test -n "$ip"
-          exec ${launcher}/bin/orca-server serve --bind "$ip" --pairing-address "$ip" --port 6768 --no-pairing --refuse-public
+          exec ${launcher}/bin/orca-server serve --pairing-address "$ip" --port 6768 --no-pairing --refuse-public
         '';
         Restart = "always";
         RestartSec = 15;
