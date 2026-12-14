@@ -4,7 +4,6 @@
   pkgs,
   lib,
   delta,
-  grayboard,
   ...
 }:
 
@@ -90,7 +89,22 @@
     t3code
     agent-browser
     herdr
-    grayboard.packages.${pkgs.stdenv.hostPlatform.system}.default
+    (pkgs.stdenvNoCC.mkDerivation rec {
+      pname = "grayboard";
+      version = "4.0.1";
+      src = pkgs.fetchurl {
+        url = "https://github.com/nolnoch/grayboard/releases/download/v${version}/grayboard-linux-x64";
+        sha256 = "f14a7199af477d88d220973696767c7729afe40a82cabc39bc249c0dd966d986";
+      };
+      dontUnpack = true;
+      dontFixup = true;
+      nativeBuildInputs = [ pkgs.makeWrapper ];
+      installPhase = ''
+        install -Dm755 "$src" "$out/libexec/grayboard"
+        makeWrapper ${pkgs.stdenv.cc.bintools.dynamicLinker} "$out/bin/grayboard" \
+          --add-flags "$out/libexec/grayboard"
+      '';
+    })
     (pkgs.callPackage ../pkgs/ax.nix { })
     kubectl
     k9s
@@ -147,6 +161,7 @@
   };
 
   home.sessionVariables = {
+    GRAYBOARD_SERVER = "https://nixos.tail69fe1.ts.net:8447";
     SSH_AUTH_SOCK = "${config.home.homeDirectory}/.bitwarden-ssh-agent.sock";
   };
 

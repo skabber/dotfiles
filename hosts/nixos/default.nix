@@ -405,11 +405,28 @@
   # grayboard team server: tsidp (Tailscale OIDC) sign-in instead of Google,
   # tailnet-only via Tailscale Serve, admined by jay@skabber.com. The client
   # secret lives in the env file: GRAYBOARD_OIDC_CLIENT_SECRET=<secret>.
+  systemd.services.grayboard.serviceConfig.IPAddressAllow = [
+    "100.100.100.100" "fd7a:115c:a1e0::53"
+    "100.91.96.116" "fd7a:115c:a1e0::4c38:6075"
+  ];
+
+  systemd.services.tailscale-serve-paperless-gpt = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "tailscaled.service" "tailscale-serve-grayboard.service" ];
+    wants = [ "tailscaled.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.tailscale}/bin/tailscale serve --bg --https=8080 http://127.0.0.1:8080";
+      ExecStop = "${pkgs.tailscale}/bin/tailscale serve --https=8080 off";
+    };
+  };
+
   grayboard = {
     enable = true;
     domain = "nixos.tail69fe1.ts.net";
     oidcIssuer = "https://tsidp.tail69fe1.ts.net";
-    oidcClientId = "grayboard";
+    oidcClientId = "9469d04b52ebf9b9e01a0c242a0fed75";
     allowedDomains = [ "skabber.com" ];
     admins = [ "jay@skabber.com" ];
     environmentFile = "/home/jay/.secrets/grayboard.env";

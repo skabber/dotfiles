@@ -23,8 +23,8 @@ in
 
     port = mkOption {
       type = types.port;
-      default = 8080;
-      description = "Loopback port for the server; also the public Tailscale Serve HTTPS port.";
+      default = 8447;
+      description = "Public Tailscale Serve HTTPS port.";
     };
 
     oidcIssuer = mkOption {
@@ -67,11 +67,27 @@ in
 
   config = mkIf cfg.enable {
     services.grayboard-server = {
+      package = pkgs.stdenvNoCC.mkDerivation rec {
+        pname = "grayboard-server";
+        version = "4.0.1";
+        src = pkgs.fetchurl {
+          url = "https://github.com/nolnoch/grayboard/releases/download/v${version}/grayboard-server-linux-x64";
+          sha256 = "51545c4813ab8be4c6b6e918eac0d96be0d414deec1b3df31bfa757851a1c5c1";
+        };
+        dontUnpack = true;
+        dontFixup = true;
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        installPhase = ''
+          install -Dm755 "$src" "$out/libexec/grayboard-server"
+          makeWrapper ${pkgs.stdenv.cc.bintools.dynamicLinker} "$out/bin/grayboard-server" \
+            --add-flags "$out/libexec/grayboard-server"
+        '';
+      };
       enable = true;
       inherit (cfg) environmentFile;
       environment = {
         GRAYBOARD_DB_PATH = "/var/lib/grayboard/bus.db";
-        GRAYBOARD_HTTP_PORT = toString cfg.port;
+        GRAYBOARD_HTTP_PORT = "18081";
         GRAYBOARD_PUBLIC_URL = publicUrl;
         GRAYBOARD_IDPS = "oidc";
         GRAYBOARD_OIDC_ISSUER = cfg.oidcIssuer;
@@ -102,7 +118,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStartPre = "${pkgs.bash}/bin/bash -c 'for i in $(seq 1 90); do tailscale status >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'";
-        ExecStart = "${pkgs.bash}/bin/bash -c 'for i in $(seq 1 5); do ${pkgs.tailscale}/bin/tailscale serve --bg --https=${toString cfg.port} http://127.0.0.1:${toString cfg.port} && exit 0; sleep 2; done; exit 1'";
+        ExecStart = "${pkgs.bash}/bin/bash -c 'for i in $(seq 1 5); do ${pkgs.tailscale}/bin/tailscale serve --bg --https=${toString cfg.port} http://127.0.0.1:18081 && exit 0; sleep 2; done; exit 1'";
         ExecStop = "${pkgs.tailscale}/bin/tailscale serve --https=${toString cfg.port} off";
       };
     };

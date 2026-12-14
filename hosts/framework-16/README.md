@@ -50,7 +50,7 @@ GNOME on X11/Wayland via `modules/desktop.nix` (amdgpu driver).
 
 - **HSA_OVERRIDE_GFX_VERSION**: 11.0.2
 - **libvirt/KVM** for virtual machines
-- **grayboard server** (`services.grayboard-server`) at `http://localhost:8080`, dev sign-in, loopback only
+- **Grayboard** CLI uses `https://nixos.tail69fe1.ts.net:8447`; the local server is disabled. Existing data remains in `/var/lib/grayboard/`.
 - **Cosmic Desktop** full suite installed for testing/future migration
 
 ## Build

@@ -38,6 +38,8 @@ in
   };
 
   config = mkIf cfg.enable {
+    systemd.tmpfiles.rules = [ "d /var/lib/tsidp 0700 1001 65533 -" ];
+
     virtualisation.oci-containers.containers.tsidp = {
       inherit (cfg) image;
       volumes = [ "/var/lib/tsidp:/data" ];
