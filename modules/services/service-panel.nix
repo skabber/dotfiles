@@ -54,7 +54,7 @@ in
         PANEL_PORT = toString cfg.port;
         PANEL_HOST = "127.0.0.1";
         PANEL_UNITS = concatStringsSep " " cfg.units;
-        PANEL_HTML = toString ./service-panel.html;
+        PANEL_HTML = "${./service-panel.html}";
       };
       serviceConfig = {
         Type = "simple";

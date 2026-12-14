@@ -162,6 +162,10 @@
           proxy_ssl_server_name on;
           proxy_ssl_name nixos-ripper.tail69fe1.ts.net;
           proxy_ssl_verify on;
+          # nginx's default depth of 1 rejects the 4-cert chain Tailscale Serve
+          # presents since Let's Encrypt moved to the YE intermediates (leaf ←
+          # YE1 ← ISRG Root YE ← X2): "unable to get local issuer certificate".
+          proxy_ssl_verify_depth 4;
           proxy_ssl_trusted_certificate ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt;
           proxy_connect_timeout 5s;
           proxy_read_timeout 10s;

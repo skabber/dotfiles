@@ -65,7 +65,7 @@ in
       environment = {
         PI_CHAT_PORT = toString cfg.port;
         PI_CHAT_HOST = "127.0.0.1";
-        PI_CHAT_HTML = toString ./pi-chat.html;
+        PI_CHAT_HTML = "${./pi-chat.html}";
         PI_CHAT_REPO = toString cfg.repo;
         PI_CHAT_PI = cfg.piBin;
         HOME = "/home/${cfg.user}";
