@@ -23,10 +23,17 @@ in
 {
   imports = [ ./desktop-base.nix ambxst.nixosModules.default ];
 
+  # Ambxst 1.4.2's module defaults the package via `pkgs.system`, a deprecated
+  # alias that warns on every eval; a plain definition outranks its mkDefault,
+  # so the stale default is never forced.
+  programs.ambxst.package = ambxst.packages.${pkgs.stdenv.hostPlatform.system}.default;
+
   # Pond desktop (niri + Quickshell shell) as a second session next to
   # Hyprland; the default session is unchanged. mkDefault so a host can opt
   # out.
   programs.pond.enable = lib.mkDefault true;
+  # Voice typing in that session (Mod+R): daemon, keybinds and ydotool.
+  programs.pond.hyprvoice.enable = lib.mkDefault true;
 
   services.xserver.videoDrivers = [ "amdgpu" ];
 
@@ -56,6 +63,19 @@ in
 
   # Lock screen (also installs hyprlock + PAM policy)
   programs.hyprlock.enable = true;
+
+  # nixpkgs' hyprlock module turns hypridle on with it, and the unit's only
+  # condition is WAYLAND_DISPLAY, so it ran in every session on these hosts.
+  # Under Pond (niri) it locked with hyprlock directly — logind's Lock signal,
+  # which Pond's lock screen listens for, never fired — and its DPMS commands
+  # go through hyprctl, a silent no-op outside Hyprland, so the monitors never
+  # turned off. Pond has its own idle handling (System.Idle → lockscreen,
+  # IdleFade → power-off-monitors), so keep hypridle in the Hyprland session,
+  # gated like the niri-only units in pond.nix.
+  systemd.user.services.hypridle = {
+    overrideStrategy = "asDropin";
+    unitConfig.ConditionEnvironment = [ "XDG_CURRENT_DESKTOP=Hyprland" ];
+  };
 
   # hyprlock drives fprintd natively (auth.fingerprint in hyprlock.conf)
   security.pam.services.hyprlock.fprintAuth = false;

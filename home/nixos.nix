@@ -15,7 +15,7 @@
     alacritty
     system76-keyboard-configurator
     playwright-mcp
-    nvtopPackages.nvidia
+    nvtop
   ];
 
   # Bash configuration (sources local profile)

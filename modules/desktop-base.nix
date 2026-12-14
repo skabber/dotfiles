@@ -76,29 +76,61 @@ in
   # Either password or fingerprint at the greeter, without pam_fprintd's
   # ~30s finger-wait blocking password logins: NixOS orders pam_fprintd before
   # pam_unix, so override sddm's auth stack to check the password first and
-  # only fall back to a swipe on empty/wrong password. Mirrors the generated
-  # `login` auth rules (unix-early prompts and sets the authtok; keyring must
-  # capture it before the sufficient rule short-circuits the stack). Swipe by
-  # logging in with an empty password; a typo pays one fprintd timeout before
-  # the retry. TTY logins stay password-only.
+  # only fall back to a swipe on empty/wrong password. Swipe by logging in
+  # with an empty password; a typo falls to the swipe as well and pays one
+  # fprintd timeout before the retry. TTY logins stay password-only.
+  # pam_gnome_keyring must only be handed a password pam_unix has verified. It
+  # passes every password it is given to gnome-keyring, which keeps the one
+  # that failed to unlock the login keyring for its "fixed login keyring
+  # password to match login password" heuristic: the next manual keyring
+  # unlock re-keys the keyring to it. With the keyring line ahead of the
+  # biometrics, a typo followed by a fingerprint login re-keyed the keyring to
+  # the typo, locking the real password out. So pam_unix prompts first: its
+  # success jumps over the biometric lines to the keyring, its failure is
+  # ignored and falls through to them, and the requisite deny ends the stack
+  # there. pam_gnome_keyring's auth phase always returns PAM_SERVICE_ERR (it
+  # only stashes the password for open session), and libpam's verdict is the
+  # last module's status, so a pam_permit closes the jump target.
   # immurok (hosts with the module enabled) takes the swipe slot ahead of
   # fprintd: empty-password submit → device blinks 30s → touch to log in.
   # timeout=30 matches the firmware gate; the module fails fast (falls
   # through to password) when the daemon is unreachable at boot.
   security.pam.services.login.fprintAuth = false;
-  security.pam.services.sddm.text = lib.mkForce (''
-    auth      optional    ${pkgs.pam}/lib/security/pam_unix.so likeauth nullok
-    auth      optional    ${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so
-    auth      sufficient  ${pkgs.pam}/lib/security/pam_unix.so likeauth nullok try_first_pass
-  '' + lib.optionalString (config.services ? immurok && config.services.immurok.enable) ''
-    auth      sufficient  ${config.services.immurok.package}/lib/security/pam_immurok.so timeout=30
-  '' + ''
-    auth      sufficient  ${pkgs.fprintd}/lib/security/pam_fprintd.so
-    auth      required    ${pkgs.pam}/lib/security/pam_deny.so
-    account   include     login
-    password  substack    login
-    session   include     login
-  '');
+  security.pam.services.sddm.text = lib.mkForce (
+    let
+      immurok = config.services ? immurok && config.services.immurok.enable;
+      biometrics = lib.optionalString immurok ''
+        auth      sufficient  ${config.services.immurok.package}/lib/security/pam_immurok.so timeout=30
+      '' + ''
+        auth      sufficient  ${pkgs.fprintd}/lib/security/pam_fprintd.so
+      '';
+    in
+    ''
+      auth      [success=${if immurok then "3" else "2"} default=ignore] ${pkgs.pam}/lib/security/pam_unix.so nullok
+    '' + biometrics + ''
+      auth      requisite   ${pkgs.pam}/lib/security/pam_deny.so
+      auth      optional    ${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so
+      auth      required    ${pkgs.pam}/lib/security/pam_permit.so
+      account   include     login
+      password  substack    login
+      session   include     login
+    ''
+  );
+
+  # fprintd keeps the reader marked open when a close is caught by the suspend
+  # (the Goodix driver's USB transaction never completes, and libfprint only
+  # clears the flag once a close finishes), after which every Claim fails with
+  # "The device has already been opened" until the daemon restarts: Pond's lock
+  # screen gives up with "Fingerprint reader unavailable". Stop it before
+  # sleeping; D-Bus starts a fresh one on the next use. Pond's lock screen does
+  # its own part and no longer cancels or closes across a suspend.
+  systemd.services.fprintd = lib.mkIf config.services.fprintd.enable {
+    unitConfig = {
+      Conflicts = [ "sleep.target" ];
+      Before = [ "sleep.target" ];
+    };
+    serviceConfig.TimeoutStopSec = 3;
+  };
 
   services.desktopManager.gnome.enable = true;
   services.desktopManager.cosmic.enable = true;

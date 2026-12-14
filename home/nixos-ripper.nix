@@ -2,7 +2,6 @@
 {
   config,
   pkgs,
-  lib,
   ...
 }:
 
@@ -48,7 +47,7 @@
     rpi-imager
     via
     dualsensectl
-    nvtopPackages.amd
+    nvtop
 
     # Terminal & shell
     warp-terminal
@@ -66,6 +65,10 @@
     elf2uf2-rs
     # sunshine
     zoom-us
+
+    # Speech
+    crispasr
+    cohere-transcribe
 
     # GNOME extensions
     # gnomeExtensions.pano

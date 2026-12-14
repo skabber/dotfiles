@@ -24,6 +24,7 @@
   delta,
   grayboard,
   pond-interface,
+  hyprvoice,
 }:
 
 let
@@ -123,11 +124,14 @@ let
 
   # In-repo packages (pkgs/*.nix) exposed as pkgs.<name> so both NixOS modules
   # and Home Manager (which shares this pkgs) can reach them.
-  pondOverlay = _final: prev: {
+  pondOverlay = final: prev: {
     pond-interface = prev.callPackage (root + "/pkgs/pond-interface.nix") { inherit pond-interface; };
+    hyprvoice = prev.callPackage (root + "/pkgs/hyprvoice.nix") { inherit hyprvoice; };
     vicinae-pond = prev.callPackage (root + "/pkgs/vicinae-pond.nix") { };
     onest = prev.callPackage (root + "/pkgs/onest.nix") { };
     advent-pro = prev.callPackage (root + "/pkgs/advent-pro.nix") { };
+    crispasr = prev.callPackage (root + "/pkgs/crispasr.nix") { };
+    cohere-transcribe = final.callPackage (root + "/pkgs/cohere-transcribe.nix") { };
   };
 
   # ROCm 7.2.3's hip/amd_detail/host_defines.h does `#define __noinline__

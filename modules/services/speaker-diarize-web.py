@@ -25,9 +25,17 @@ segments, SRT export). transcribe=false gives diarize-only speaker turns
 
 Models lazy-load on the first job (no VRAM: the GPU stays with Ollama and
 MOSS) and unload after idleUnloadMinutes.
+
+Streaming sessions (POST /api/stream) run the same pipeline causally on a
+per-session thread as 16 kHz PCM arrives: the 10 s window ending
+STREAM_LOOKAHEAD after each 1 s stripe is segmented, embeddings join online
+speaker centroids, and a turn is transcribed once silence closes it. Labels
+trail the audio by ~2 s and text by the transcription time of each
+utterance; the batch job remains the authoritative transcript.
 """
 
 import argparse
+import bisect
 import json
 import logging
 import queue
@@ -41,7 +49,7 @@ from pathlib import Path
 
 import numpy as np
 from typing import Optional
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
@@ -128,6 +136,7 @@ _seg = None
 _embedder = None
 _asr_model = None
 _asr_batched = None
+_asr_stream = None
 _model_lock = threading.Lock()
 
 
@@ -166,6 +175,14 @@ class Segmentation:
         self.in_name = self.sess.get_inputs()[0].name
         self.num_speakers = k
 
+    def infer_windows(self, x):
+        """(N, 1, window) float32 -> (speaker activity (N, 589, k), speaker
+        probabilities (N, 589, k)): powerset softmax mapped to local speakers."""
+        logits = self.sess.run(None, {self.in_name: x})[0].astype(np.float32)
+        z = logits - logits.max(-1, keepdims=True)
+        p = np.exp(z) / np.exp(z).sum(-1, keepdims=True)
+        return self.mapping[logits.argmax(-1)] > 0.5, p @ self.mapping
+
     def __call__(self, samples, batch_size=32):
         n = len(samples)
         w, s = self.window, self.shift
@@ -178,16 +195,15 @@ class Segmentation:
         out = []
         for i in range(0, num, batch_size):
             x = np.ascontiguousarray(view[i:i + batch_size])[:, None, :]
-            out.append(self.sess.run(None, {self.in_name: x})[0])
+            out.append(self.infer_windows(x))
         tail = samples[num * s:]
         if 0 < len(tail) < w:
             last = np.pad(tail, (0, w - len(tail)))[None, None, :]
-            out.append(self.sess.run(None, {self.in_name: last})[0])
+            out.append(self.infer_windows(last))
             num += 1
-        logits = np.vstack(out).astype(np.float32)
-        z = logits - logits.max(-1, keepdims=True)
-        p = np.exp(z) / np.exp(z).sum(-1, keepdims=True)
-        return self.mapping[logits.argmax(-1)] > 0.5, p @ self.mapping
+        labels = np.vstack([o[0] for o in out])
+        probs = np.vstack([o[1] for o in out])
+        return labels, probs
 
 
 class Embedder:
@@ -226,18 +242,37 @@ def load_models(with_asr):
 
 
 def unload_models():
-    global _seg, _embedder, _asr_model, _asr_batched
+    global _seg, _embedder, _asr_model, _asr_batched, _asr_stream
     with _model_lock:
-        if _seg is None and _asr_model is None:
+        if _seg is None and _asr_model is None and _asr_stream is None:
             return
         idle = (time.time() - MODEL_LAST_USED) / 60
         _seg = None
         _embedder = None
         _asr_model = None
         _asr_batched = None
+        _asr_stream = None
         import gc
         gc.collect()
         log.info("models unloaded (idle %.0fm)", idle)
+
+
+def stream_asr():
+    """The model live sessions transcribe with: streamAsrModel when set
+    (a smaller, faster whisper for low latency), else the batch model."""
+    global _asr_stream
+    if not ARGS.stream_asr_model or ARGS.stream_asr_model == ARGS.asr_model:
+        load_models(with_asr=True)
+        return _asr_model
+    with _model_lock:
+        if _asr_stream is None:
+            from faster_whisper import WhisperModel
+            _asr_stream = WhisperModel(
+                ARGS.stream_asr_model, device="cpu", compute_type=ARGS.asr_compute_type,
+                cpu_threads=ARGS.asr_threads, num_workers=1)
+            log.info("streaming ASR model loaded (%s, %s)",
+                     ARGS.stream_asr_model, ARGS.asr_compute_type)
+        return _asr_stream
 
 
 def runs_of(mask):
@@ -369,10 +404,12 @@ def assign_frames(seg, labels, probs, owners, clab, n):
     return speech, fl
 
 
-def turns_from_frames(speech, fl, step, min_off=0.3, min_on=0.25):
+def turns_from_frames(speech, fl, step, min_off=0.3, min_on=0.25, name_for=None):
     """Frame labels -> turns. Unlabeled speech (short interjections) inherits
     the nearest labeled frame; same-speaker turns merge across gaps shorter
-    than min_off; turns shorter than min_on are absorbed by a neighbour."""
+    than min_off; turns shorter than min_on are absorbed by a neighbour.
+    Speakers are named in order of first appearance, or by `name_for(label)`
+    when the labels are global (streaming)."""
     labeled = speech & (fl >= 0)
     fl = fl.copy()
     if labeled.any():
@@ -413,9 +450,13 @@ def turns_from_frames(speech, fl, step, min_off=0.3, min_on=0.25):
     order = {}
     out = []
     for s_, e_, l in merged:
-        if l not in order:
-            order[l] = f"S{len(order) + 1:02d}"
-        out.append({"start": round(s_, 3), "end": round(e_, 3), "speaker": order[l]})
+        if name_for is not None:
+            name = name_for(l)
+        else:
+            if l not in order:
+                order[l] = f"S{len(order) + 1:02d}"
+            name = order[l]
+        out.append({"start": round(s_, 3), "end": round(e_, 3), "speaker": name})
     return out
 
 
@@ -648,6 +689,619 @@ def idle_watchdog():
             unload_models()
 
 
+# --- streaming ---------------------------------------------------------------
+#
+# Live sessions: a client pushes 16 kHz mono s16le PCM in ~1 s chunks and
+# pulls speaker-attributed segments as they are committed. The batch pipeline
+# made causal, run once per second of new audio on a per-session thread:
+#
+#   segmentation  the 10 s window ending STREAM_LOOKAHEAD after the stripe;
+#                 only that last second is labelled (the batch code labels
+#                 the window's central second, so edge accuracy is traded
+#                 for latency)
+#   embedding     TitaNet on 3 s windows inside single-speaker runs of the
+#                 stripe, one per run (embed_runs' rule)
+#   clustering    online: each embedding joins the nearest speaker centroid
+#                 within the cosine threshold or starts a new speaker
+#   assignment    the window's local speakers map to speakers by embedding
+#                 votes (Hungarian), as assign_frames does
+#   turns         turns_from_frames over the committed frames
+#   asr           a turn is transcribed once STREAM_SILENCE_SECS of
+#                 non-speech follows it (or STREAM_MAX_UTTERANCE at a time
+#                 while it is still open); its words take its speaker
+#
+# Labels trail the audio by STREAM_LOOKAHEAD; text trails the end of an
+# utterance by its transcription time (~0.3x its length with small). Online
+# clustering is less stable than the batch AHC, so a stream is for live
+# display and the batch job for the record.
+
+STREAM_LOOKAHEAD = 2.0      # s between the newest labelled audio and "now"
+STREAM_KEEP_SECS = 30.0     # s of audio kept in memory behind the frontier
+STREAM_TURN_WINDOW = 60.0   # s of turns recomputed per hop (earlier ones are committed)
+STREAM_SILENCE_SECS = 0.8   # s of non-speech after a turn that closes it for ASR
+STREAM_MAX_UTTERANCE = 12.0 # s: longer turns are transcribed in pieces
+STREAM_PAD_SECS = 0.3       # s of context either side of an ASR slice
+STREAM_IDLE_SECS = 120      # s without audio before a session finishes itself
+STREAM_RETAIN_SECS = 3600   # s a finished session stays readable
+RECLUSTER_EVERY = 10        # new embeddings between batch-AHC re-clusterings
+RECLUSTER_MAX = 3000        # embeddings fitted directly; beyond that a subsample
+MAX_STREAMS = 2             # concurrent sessions (CPU bound)
+STREAM_MAX_BODY = 32 * 1024 * 1024
+
+STREAMS = {}
+STREAMS_LOCK = threading.Lock()
+
+
+def ahc_labels(x, num_speakers=None):
+    """The batch clustering (`cluster`) over a set of embeddings."""
+    from sklearn.cluster import AgglomerativeClustering
+    if num_speakers:
+        lab = AgglomerativeClustering(n_clusters=int(num_speakers), metric="cosine",
+                                      linkage="average").fit_predict(x)
+    else:
+        lab = AgglomerativeClustering(n_clusters=None, distance_threshold=ARGS.threshold,
+                                      metric="cosine", linkage="average").fit_predict(x)
+    return merge_small(x, lab, ARGS.min_cluster_size)
+
+
+class OnlineSpeakers:
+    """Immediacy counterpart of the batch clustering: one running cosine
+    centroid per speaker. An embedding joins the nearest centroid within the
+    cosine threshold or starts a new speaker; with `num_speakers` set, no new
+    speaker starts once that count is reached. The session periodically
+    re-clusters every embedding with the batch AHC and rebuilds these
+    centroids from the result, so early noise does not persist."""
+
+    def __init__(self, threshold, min_size, max_speakers, num_speakers=None):
+        self.threshold = threshold
+        self.limit = num_speakers or max_speakers
+        self.sums = []        # (D,) float32 sums of member embeddings
+        self.counts = []
+
+    def _centroid(self, i):
+        c = self.sums[i]
+        return c / (np.linalg.norm(c) + 1e-9)
+
+    def assign(self, e):
+        if self.sums:
+            sims = np.stack([self._centroid(i) for i in range(len(self.sums))]) @ e
+            best = int(np.argmax(sims))
+            if 1.0 - sims[best] <= self.threshold or len(self.sums) >= self.limit:
+                self.sums[best] += e
+                self.counts[best] += 1
+                return best
+        self.sums.append(e.copy())
+        self.counts.append(1)
+        return len(self.sums) - 1
+
+
+class StreamSession:
+    def __init__(self, sid, language=None, num_speakers=None):
+        self.id = sid
+        self.dir = Path(ARGS.runs_dir) / f"stream-{sid}"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.wav = wave.open(str(self.dir / "audio16k.wav"), "wb")
+        self.wav.setnchannels(1)
+        self.wav.setsampwidth(2)
+        self.wav.setframerate(SAMPLE_RATE)
+        self.lock = threading.Condition()
+        self.finished = False
+        self.done = False
+        self.error = None
+        self.created = time.time()
+        self.last_audio = time.time()
+        self.total = 0                      # samples received
+        self.base = 0                       # first sample still in pcm
+        self.pcm = bytearray()
+        self.k = 0                          # 1 s stripes labelled
+        self.hop, self.rf = SAMPLE_RATE, 270  # refined once models are loaded
+        self.speech = np.zeros(0, bool)     # per-frame speech flag
+        self.fl = np.zeros(0, np.int64)     # per-frame speaker index (-1: none)
+        self.fl_owner = np.zeros(0, np.int64)  # frame -> embedding that labelled it
+        self.embs = []                      # embeddings in arrival order
+        self.emb_label = np.zeros(0, np.int64)
+        self.emb_stripe = []                # stripe each embedding came from
+        self.k_centred = 0                  # next stripe to re-label from its centred window
+        self.centre_lag = 3                 # stripes between edge and centred labelling
+        self.online = OnlineSpeakers(ARGS.threshold, ARGS.min_cluster_size,
+                                     MAX_SPEAKERS, num_speakers)
+        self.num_speakers = num_speakers
+        self.reclustered_at = 0
+        self.names = {}                     # speaker index -> "Sxx"
+        self.rev = 0                        # bumps when past labels change
+        self.turns = []                     # [{start, end, speaker}] in seconds
+        self.asr_upto = 0.0                 # seconds handed to ASR (monotonic)
+        self.segments = []                  # [{seq, start, end, speaker, text}]
+        self.next_seq = 1
+        self.language = None if language in (None, "", "auto") else language
+        self.asr_q = queue.Queue()
+        self.asr_thread = None
+        self.thread = threading.Thread(target=self._run, daemon=True, name=f"stream-{sid}")
+        self.thread.start()
+
+    # -- audio in -------------------------------------------------------------
+    def append(self, body):
+        with self.lock:
+            if self.finished:
+                raise RuntimeError("stream is finished")
+            self.pcm.extend(body)
+            self.total += len(body) // 2
+            self.last_audio = time.time()
+            self.wav.writeframes(body)
+            self.lock.notify_all()
+
+    def samples(self, a, b):
+        """Absolute sample range [a, b) as int16; zero outside what is kept."""
+        a, b = max(int(a), 0), int(b)
+        out = np.zeros(max(b - a, 0), dtype=np.int16)
+        lo, hi = max(a, self.base), min(b, self.total)
+        if hi > lo:
+            out[lo - a:hi - a] = np.frombuffer(
+                self.pcm, np.int16, count=hi - lo, offset=(lo - self.base) * 2)
+        return out
+
+    def _trim(self):
+        """Drop audio the pipeline can no longer need: everything more than
+        STREAM_KEEP_SECS behind the labelled frontier (a closing turn's ASR
+        slice reaches back at most STREAM_MAX_UTTERANCE + silence + lookahead)."""
+        keep = int(STREAM_KEEP_SECS * SAMPLE_RATE)
+        cutoff = self.k * self.hop - keep
+        drop = min(cutoff - self.base, self.total - self.base)
+        if drop > 0:
+            del self.pcm[:drop * 2]
+            self.base += drop
+
+    def name_for(self, c):
+        return self.names.setdefault(int(c), f"S{len(self.names) + 1:02d}")
+
+    def _ensure_frames(self, n):
+        if n > len(self.speech):
+            cap = max(n, 2 * len(self.speech), int(600 * SAMPLE_RATE / self.rf))
+            for name, fill in (("speech", 0), ("fl", -1), ("fl_owner", -1)):
+                old = getattr(self, name)
+                new = np.full(cap, fill, dtype=old.dtype)
+                new[:len(old)] = old
+                setattr(self, name, new)
+
+    def _frame_of(self, t):
+        """First labelled frame at or after time `t` (within a second), else -1."""
+        step = self.rf / SAMPLE_RATE
+        i0 = max(0, int(t / step))
+        for i in range(i0, min(i0 + int(1.0 / step), len(self.fl))):
+            if self.fl_owner[i] >= 0:
+                return i
+        return -1
+
+    @staticmethod
+    def _merge_adjacent(segments, max_gap=1.0):
+        """Join consecutive same-speaker segments separated by less than
+        `max_gap` (the batch transcript's grouping rule)."""
+        out = []
+        for s in sorted(segments, key=lambda s: (s["start"], s["seq"])):
+            if out and out[-1]["speaker"] == s["speaker"] and s["start"] - out[-1]["end"] < max_gap:
+                out[-1]["text"] = f'{out[-1]["text"]} {s["text"]}'.strip()
+                out[-1]["end"] = max(out[-1]["end"], s["end"])
+            else:
+                out.append(dict(s))
+        for i, s in enumerate(out, 1):
+            s["seq"] = i
+        return out
+
+    # -- lifecycle ------------------------------------------------------------
+    def finish(self, wait=True):
+        with self.lock:
+            self.finished = True
+            self.lock.notify_all()
+        if wait:
+            self.thread.join(timeout=600)
+        return self.snapshot(0)
+
+    def snapshot(self, since_seq=0):
+        with self.lock:
+            return {
+                "id": self.id,
+                "rev": self.rev,
+                "received_secs": round(self.total / SAMPLE_RATE, 2),
+                "labelled_secs": round(self.k * self.hop / SAMPLE_RATE, 2),
+                "speakers": len(self.names),
+                "language": self.language or "auto",
+                "finished": self.done,
+                "error": self.error,
+                "segments": [dict(s) for s in self.segments if s["seq"] > since_seq],
+            }
+
+    # -- pipeline thread ------------------------------------------------------
+    def _run(self):
+        global MODEL_LAST_USED
+        try:
+            seg, embedder = load_models(with_asr=False)
+            if ARGS.asr_model or ARGS.stream_asr_model:
+                stream_asr()
+                self.asr_thread = threading.Thread(
+                    target=self._asr_loop, daemon=True, name=f"stream-{self.id}-asr")
+                self.asr_thread.start()
+            self.hop, self.rf = seg.shift, seg.rf_shift
+            self.centre_lag = int(seg.window // (2 * seg.shift)
+                                  - int(STREAM_LOOKAHEAD * SAMPLE_RATE) // seg.shift)
+            look = int(STREAM_LOOKAHEAD * SAMPLE_RATE)
+            while True:
+                with self.lock:
+                    while not self.finished and self.total < (self.k + 1) * self.hop + look:
+                        self.lock.wait(timeout=10)
+                        if not self.finished and time.time() - self.last_audio > STREAM_IDLE_SECS:
+                            log.info("stream %s idle %ds, finishing", self.id, STREAM_IDLE_SECS)
+                            self.finished = True
+                    if self.finished and self.k * self.hop >= self.total:
+                        break
+                    if self.error:
+                        break
+                self._step(seg, embedder)
+                MODEL_LAST_USED = time.time()
+            self._finalize()
+            log.info("stream %s finished: %d segments, %d speakers, %.1fs audio",
+                     self.id, len(self.segments), len(self.names), self.total / SAMPLE_RATE)
+        except Exception as e:  # noqa: BLE001 - session isolation
+            log.exception("stream %s failed", self.id)
+            with self.lock:
+                self.error, self.finished = str(e)[:500], True
+                self.lock.notify_all()
+            if self.asr_thread is not None:
+                self.asr_q.put(None)
+
+    def _step(self, seg, embedder):
+        """Label every stripe whose lookahead window has arrived, then refresh
+        the stripe whose centred window has just become available."""
+        look = int(STREAM_LOOKAHEAD * SAMPLE_RATE)
+        while True:
+            with self.lock:
+                k, hop = self.k, self.hop
+                start, end = k * hop, (k + 1) * hop
+                if start >= self.total or (not self.finished and end + look > self.total):
+                    return
+                w0 = end + look - seg.window
+                x = self.samples(w0, w0 + seg.window).astype(np.float32) / 32768.0
+            labels, probs = seg.infer_windows(x[None, None, :])
+            self._label_stripe(seg, embedder, k, w0, labels[0], probs[0], x)
+            with self.lock:
+                self.k = k + 1
+                frontier = self.k * hop
+                self._trim()
+            self._centre_pass(seg, embedder, k - self.centre_lag)
+            self._update_turns(frontier)
+            self._recluster()
+
+    def _centre_pass(self, seg, embedder, m):
+        """Re-label stripe m from the window centred on it (the batch geometry),
+        replacing the edge labels and embeddings it got for immediacy
+        `centre_lag` stripes earlier."""
+        if m < self.k_centred:
+            return
+        hop, w = self.hop, seg.window
+        w0 = m * hop - w // 2 + hop // 2
+        with self.lock:
+            x = self.samples(w0, w0 + w).astype(np.float32) / 32768.0
+        labels, probs = seg.infer_windows(x[None, None, :])
+        self._label_stripe(seg, embedder, m, w0, labels[0], probs[0], x, replace=True)
+        self.k_centred = m + 1
+        with self.lock:
+            if self._relabel_items():
+                self.rev += 1
+
+    def _drop_stripe_embeddings(self, k):
+        """Forget stripe k's embeddings (its centred pass replaces them) and
+        remap the frames that point at them."""
+        keep = [i for i, s in enumerate(self.emb_stripe) if s != k]
+        if len(keep) == len(self.emb_stripe):
+            return
+        lut = np.full(len(self.emb_stripe), -1, np.int64)
+        lut[keep] = np.arange(len(keep))
+        self.fl_owner = np.where(self.fl_owner >= 0, lut[self.fl_owner], -1)
+        self.embs = [self.embs[i] for i in keep]
+        self.emb_label = self.emb_label[keep]
+        self.emb_stripe = [self.emb_stripe[i] for i in keep]
+        self._rebuild_online()
+
+    def _rebuild_online(self):
+        self.online = OnlineSpeakers(ARGS.threshold, ARGS.min_cluster_size,
+                                     MAX_SPEAKERS, self.num_speakers)
+        for e, lab_i in zip(self.embs, self.emb_label):
+            while len(self.online.sums) <= lab_i:
+                self.online.sums.append(np.zeros_like(e))
+                self.online.counts.append(0)
+            self.online.sums[lab_i] += e
+            self.online.counts[lab_i] += 1
+
+    def _relabel_items(self):
+        """With the lock held: give every emitted segment and turn the speaker
+        most of its owned frames carry (labels may have been refined since),
+        falling back to the turn covering a segment's midpoint. Returns
+        whether any changed."""
+        owned = np.flatnonzero((self.fl_owner >= 0) & (self.fl >= 0))
+        changed = False
+        for t in self.turns:
+            name = self._speaker_between(t["start"], t["end"], owned)
+            if name:
+                changed |= name != t["speaker"]
+                t["speaker"] = name
+        starts = [t["start"] for t in self.turns]
+        for s in self.segments:
+            mid = (s["start"] + s["end"]) / 2
+            i = bisect.bisect_right(starts, mid) - 1
+            covering = self.turns[i] if i >= 0 and self.turns[i]["end"] >= mid else None
+            name = (covering["speaker"] if covering else None) \
+                or self._speaker_between(s["start"], s["end"], owned)
+            if name:
+                changed |= name != s["speaker"]
+                s["speaker"] = name
+        return changed
+
+    def _speaker_between(self, start, end, owned=None):
+        """With the lock held: name of the speaker most owned frames in
+        [start, end] carry, or None when the span has no owned frame."""
+        lab = self._cluster_between(start, end, owned)
+        return None if lab is None else self.name_for(lab)
+
+    def _cluster_between(self, start, end, owned=None):
+        """With the lock held: the speaker most owned frames in [start, end]
+        carry; with none inside (short interjections, rapid exchanges), the
+        speaker of the nearest owned frame on either side, as
+        turns_from_frames fills them."""
+        if owned is None:
+            owned = np.flatnonzero((self.fl_owner >= 0) & (self.fl >= 0))
+        step = self.rf / SAMPLE_RATE
+        i0, i1 = max(0, int(start / step)), min(len(self.fl), int(end / step) + 1)
+        inside = owned[(owned >= i0) & (owned < i1)]
+        if len(inside):
+            return int(np.bincount(self.fl[inside]).argmax())
+        pos = int(np.searchsorted(owned, i0))
+        cands = [int(owned[p]) for p in (pos - 1, pos) if 0 <= p < len(owned)]
+        if not cands:
+            return None
+        nearest = min(cands, key=lambda j: min(abs(j - i0), abs(j - (i1 - 1))))
+        return int(self.fl[nearest])
+
+    def _label_stripe(self, seg, embedder, k, w0, labels, probs, x, replace=False):
+        """One window: embed single-speaker runs of stripe k, assign them to
+        speakers online, then label the stripe's frames by local-speaker votes.
+        With `replace`, the stripe's previous embeddings and frame labels are
+        dropped first (the centred pass over the edge pass)."""
+        from scipy.optimize import linear_sum_assignment
+        rf, hop = self.rf, self.hop
+        a, b = k * hop, (k + 1) * hop
+        frames, k_local = labels.shape
+        win, min_run = int(WIN * SAMPLE_RATE), int(MIN_RUN * SAMPLE_RATE)
+        if replace:
+            with self.lock:
+                self._drop_stripe_embeddings(k)
+                i0, i1 = (int(np.ceil((t - rf / 2) / rf)) for t in (a, b))
+                self._ensure_frames(i1)
+                self.speech[i0:i1] = False
+                self.fl[i0:i1] = -1
+                self.fl_owner[i0:i1] = -1
+        owners = []                        # (local speaker, embedding index)
+        for j in range(k_local):
+            for f0, f1 in runs_of(labels[:, j]):
+                s0, s1 = w0 + f0 * rf, w0 + f1 * rf + rf
+                lo, hi = max(s0, a), min(s1, b)
+                if hi - lo < min_run:
+                    continue
+                ws = max(lo - win // 2, s0)
+                we = min(ws + win, s1)
+                e = embedder(x[ws - w0:we - w0])
+                with self.lock:
+                    self.embs.append(e)
+                    self.emb_stripe.append(k)
+                    self.emb_label = np.append(self.emb_label, self.online.assign(e))
+                    owners.append((j, len(self.embs) - 1))
+        centers = w0 + np.arange(frames) * rf + rf / 2
+        idx = np.floor(centers / rf).astype(np.int64)
+        sel = (centers >= a) & (centers < b) & labels.any(-1) & (idx >= 0)
+        js = probs.argmax(-1)
+        with self.lock:
+            # local speaker -> speaker index by embedding votes; the first
+            # owner embedding of the winning speaker labels the frames, so a
+            # later re-clustering can relabel them through the embedding
+            labs = sorted({int(self.emb_label[i]) for _, i in owners})
+            pos = {lab: p for p, lab in enumerate(labs)}
+            votes = np.zeros((k_local, max(len(labs), 1)))
+            for j, i in owners:
+                votes[j, pos[int(self.emb_label[i])]] += 1
+            mapping = np.full(k_local, -1, np.int64)
+            owner = np.full(k_local, -1, np.int64)
+            if labs:
+                r, c = linear_sum_assignment(-votes[:, :len(labs)])
+                for i, cj in zip(r, c):
+                    if votes[i, cj] > 0:
+                        mapping[i] = labs[cj]
+                        owner[i] = next(ei for j, ei in owners
+                                        if j == i and int(self.emb_label[ei]) == labs[cj])
+            if sel.any():
+                self._ensure_frames(int(idx[sel].max()) + 1)
+                self.speech[idx[sel]] = True
+                self.fl[idx[sel]] = mapping[js[sel]]
+                self.fl_owner[idx[sel]] = owner[js[sel]]
+            for c in mapping[mapping >= 0]:
+                self.name_for(c)
+
+    def _recluster(self, force=False):
+        """Re-cluster every embedding with the batch AHC and relabel frames,
+        turns and emitted segments: the online assignment buys immediacy,
+        this converges the live labels to what the batch job would decide."""
+        from scipy.optimize import linear_sum_assignment
+        with self.lock:
+            n = len(self.embs)
+            if n < 3 or (not force and n < self.reclustered_at + RECLUSTER_EVERY):
+                return
+            x = np.stack(self.embs)
+        if len(x) > RECLUSTER_MAX:
+            sample = np.sort(np.random.default_rng(0).choice(len(x), RECLUSTER_MAX, replace=False))
+            lab = np.full(len(x), -1, np.int64)
+            lab[sample] = ahc_labels(x[sample], self.num_speakers)
+            cents = np.stack([x[sample][lab[sample] == c].mean(0)
+                              for c in range(int(lab.max()) + 1)])
+            cents /= np.linalg.norm(cents, axis=1, keepdims=True) + 1e-9
+            rest = np.flatnonzero(lab < 0)
+            if len(rest):
+                lab[rest] = (x[rest] @ cents.T).argmax(1)
+        else:
+            lab = ahc_labels(x, self.num_speakers)
+        _, lab = np.unique(lab, return_inverse=True)
+        with self.lock:
+            old = self.emb_label
+            k_old, k_new = int(old.max()) + 1, int(lab.max()) + 1
+            overlap = np.zeros((k_old, k_new), np.int64)
+            np.add.at(overlap, (old, lab), 1)
+            r, c = linear_sum_assignment(-overlap)
+            remap, nxt = {}, k_old       # keep indices where the overlap allows
+            for cj in range(k_new):
+                hits = [ri for ri, c2 in zip(r, c) if c2 == cj and overlap[ri, cj] > 0]
+                if hits:
+                    remap[cj] = hits[0]
+                else:
+                    remap[cj] = nxt
+                    nxt += 1
+            self.emb_label = np.array([remap[int(l)] for l in lab], np.int64)
+            self._rebuild_online()
+            has = self.fl_owner >= 0
+            self.fl[has] = self.emb_label[self.fl_owner[has]]
+            self._relabel_items()
+            for lab_i in self.emb_label:
+                self.name_for(int(lab_i))
+            self.rev += 1
+            self.reclustered_at = n
+            log.info("stream %s: %d embeddings -> %d speakers", self.id, n, k_new)
+
+    def _update_turns(self, frontier, final=False):
+        """Recompute turns over the last STREAM_TURN_WINDOW of labelled frames
+        (earlier ones stay committed) and hand every closed piece of speech
+        beyond the ASR cursor to the transcription thread. The cursor is a
+        time, not a turn identity: turns near the frontier reshape as labels
+        settle, but no audio is ever transcribed twice."""
+        rf, step = self.rf, self.rf / SAMPLE_RATE
+        with self.lock:
+            n = max(0, int(np.ceil((frontier - rf / 2) / rf)))
+            if n <= 0:
+                return
+            w0 = max(0, n - int(STREAM_TURN_WINDOW * SAMPLE_RATE / rf))
+            turns = turns_from_frames(self.speech[w0:n], self.fl[w0:n], step,
+                                      name_for=self.name_for)
+            off = w0 * step
+            for t in turns:
+                t["start"] += off
+                t["end"] += off
+            committed = [t for t in self.turns if t["end"] <= off + 1e-6]
+            if (turns and committed
+                    and turns[0]["speaker"] == committed[-1]["speaker"]
+                    and turns[0]["start"] - committed[-1]["end"] < 0.3):
+                committed[-1]["end"] = turns[0]["end"]
+                turns = turns[1:]
+            self.turns = committed + turns
+
+            frontier_secs = frontier / SAMPLE_RATE
+            cursor, pieces, turn_only = self.asr_upto, [], []
+            for t in self.turns:
+                cursor = max(cursor, t["start"])
+                closed = final or frontier_secs - t["end"] >= STREAM_SILENCE_SECS
+                while t["end"] - cursor > 0.05 and (
+                        closed or t["end"] - cursor >= STREAM_MAX_UTTERANCE):
+                    end = t["end"] if closed else cursor + STREAM_MAX_UTTERANCE
+                    pieces.append((cursor, end, t["speaker"]))
+                    cursor = end
+            self.asr_upto = cursor
+            items = []
+            for s_, e_, spk in pieces:
+                if ARGS.asr_model or ARGS.stream_asr_model:
+                    s0 = max(int((s_ - STREAM_PAD_SECS) * SAMPLE_RATE), 0)
+                    e0 = int((e_ + STREAM_PAD_SECS) * SAMPLE_RATE)
+                    items.append((s_, e_, spk, s0 / SAMPLE_RATE, self.samples(s0, e0)))
+                else:
+                    turn_only.append({"seq": self.next_seq, "start": round(s_, 3),
+                                      "end": round(e_, 3), "speaker": spk, "text": ""})
+                    self.next_seq += 1
+            if turn_only:
+                self.segments.extend(turn_only)
+        for item in items:
+            self.asr_q.put(item)
+
+    def _asr_loop(self):
+        while True:
+            item = self.asr_q.get()
+            if item is None:
+                return
+            try:
+                self._transcribe(*item)
+            except Exception:  # noqa: BLE001 - keep the session alive
+                log.exception("stream %s: transcribing a turn failed", self.id)
+
+    def _transcribe(self, start, end, speaker, slice_start, pcm):
+        load_models(with_asr=False)
+        path = self.dir / f"span-{uuid.uuid4().hex[:8]}.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(SAMPLE_RATE)
+            w.writeframes(pcm.tobytes())
+        try:
+            segments, info = stream_asr().transcribe(
+                str(path), language=self.language, word_timestamps=True, vad_filter=False,
+                beam_size=5, condition_on_previous_text=False)
+            words = []
+            for s in segments:
+                for w in (s.words or []):
+                    ws, we = slice_start + float(w.start), slice_start + float(w.end)
+                    if start <= (ws + we) / 2 <= end:
+                        words.append({"word": w.word, "start": ws, "end": we,
+                                      "speaker": speaker})
+            out = group_segments(words)
+        finally:
+            path.unlink(missing_ok=True)
+        with self.lock:
+            if self.language is None:
+                self.language = getattr(info, "language", None)
+            for s in out:
+                del s["id"]
+                s["seq"] = self.next_seq
+                self.next_seq += 1
+            self.segments.extend(out)
+
+    def _finalize(self):
+        seg, embedder = load_models(with_asr=False)
+        for m in range(self.k_centred, self.k):
+            self._centre_pass(seg, embedder, m)
+        self._recluster(force=True)
+        self._update_turns(self.total, final=True)
+        if self.asr_thread is not None:
+            self.asr_q.put(None)
+            self.asr_thread.join()
+        with self.lock:
+            self._relabel_items()
+            order = list(dict.fromkeys(int(l) for l in self.fl[self.fl_owner >= 0]))
+            final_name = {lab: f"S{i + 1:02d}" for i, lab in enumerate(order)}
+            owned = np.flatnonzero((self.fl_owner >= 0) & (self.fl >= 0))
+            for s in self.segments:
+                lab = self._cluster_between(s["start"], s["end"], owned)
+                if lab in final_name:
+                    s["speaker"] = final_name[lab]
+            self.names = final_name or self.names
+            self.rev += 1
+            self.segments = self._merge_adjacent(self.segments)
+            self.next_seq = len(self.segments) + 1
+            self.segments.sort(key=lambda s: (s["start"], s["seq"]))
+            (self.dir / "segments.json").write_text(
+                json.dumps({"segments": self.segments}, indent=2))
+            self.wav.close()
+            self.done = True
+            self.lock.notify_all()
+
+
+def get_stream(sid):
+    with STREAMS_LOCK:
+        s = STREAMS.get(sid)
+    if not s:
+        raise err("stream_not_found", 404, f"no stream {sid}")
+    return s
+
+
 # --- API ----------------------------------------------------------------------
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -667,6 +1321,7 @@ def runtime():
         "embedding_model": Path(ARGS.embedding_model).stem,
         "asr_model": ARGS.asr_model,
         "asr_model_name": ARGS.asr_model,
+        "stream_asr_model_name": ARGS.stream_asr_model or ARGS.asr_model,
         "transcription": bool(ARGS.asr_model),
         "asr_device": "cpu",
         "device": "cpu",
@@ -676,6 +1331,8 @@ def runtime():
         "model_loaded": _seg is not None,
         "asr_loaded": _asr_model is not None,
         "idle_unload_minutes": ARGS.idle_unload_minutes,
+        "stream_lookahead_secs": STREAM_LOOKAHEAD,
+        "active_streams": sum(not s.finished for s in STREAMS.values()),
     }
 
 
@@ -828,6 +1485,68 @@ def download(job_id: str, kind: str = "json"):
     if not f.exists():
         raise err("file_not_ready", 404, f"{kind} not generated yet")
     return FileResponse(f, filename=f"{job['media_name'].rsplit('.', 1)[0]}.{kind}")
+
+
+@app.post("/api/stream")
+def open_stream(language: Optional[str] = None, num_speakers: Optional[int] = None):
+    """Open a live session: push 16 kHz mono s16le PCM to /audio in ~1 s
+    chunks, pull speaker-attributed segments as they are committed, finish
+    to flush."""
+    with STREAMS_LOCK:
+        for old_id, old in list(STREAMS.items()):
+            if old.done and time.time() - old.last_audio > STREAM_RETAIN_SECS:
+                shutil.rmtree(old.dir, ignore_errors=True)
+                del STREAMS[old_id]
+        if sum(not s.finished for s in STREAMS.values()) >= MAX_STREAMS:
+            raise err("too_many_streams", 503, f"{MAX_STREAMS} streams are already active")
+        if num_speakers is not None and not 1 <= num_speakers <= MAX_SPEAKERS:
+            raise err("invalid_speakers", 400, f"num_speakers must be 1..{MAX_SPEAKERS}")
+        sid = uuid.uuid4().hex[:12]
+        STREAMS[sid] = StreamSession(sid, language, num_speakers)
+    log.info("stream %s opened (language=%s, num_speakers=%s)", sid, language, num_speakers)
+    return {"id": sid, "sample_rate": SAMPLE_RATE, "channels": 1, "format": "pcm_s16le",
+            "chunk_secs": 1.0, "lookahead_secs": STREAM_LOOKAHEAD}
+
+
+@app.post("/api/stream/{sid}/audio")
+async def stream_audio(sid: str, request: Request, since_seq: int = 0):
+    """Append raw s16le PCM (any even number of bytes); returns the segments
+    committed since `since_seq`."""
+    s = get_stream(sid)
+    body = await request.body()
+    if len(body) % 2:
+        raise err("bad_audio", 400, "PCM body must be a whole number of int16 samples")
+    if len(body) > STREAM_MAX_BODY:
+        raise err("too_large", 413, "audio chunk over 32 MB")
+    if s.error:
+        raise err("stream_failed", 500, s.error)
+    if s.finished:
+        raise err("stream_finished", 409, "stream is finished")
+    s.append(body)
+    return s.snapshot(since_seq)
+
+
+@app.get("/api/stream/{sid}/segments")
+def stream_segments(sid: str, since_seq: int = 0):
+    return get_stream(sid).snapshot(since_seq)
+
+
+@app.post("/api/stream/{sid}/finish")
+def stream_finish(sid: str):
+    """End the audio: labels the tail, transcribes the open turns and
+    returns every segment."""
+    return get_stream(sid).finish()
+
+
+@app.delete("/api/stream/{sid}")
+def stream_delete(sid: str):
+    with STREAMS_LOCK:
+        s = STREAMS.pop(sid, None)
+    if not s:
+        raise err("stream_not_found", 404, f"no stream {sid}")
+    s.finish()
+    shutil.rmtree(s.dir, ignore_errors=True)
+    return {"deleted": sid}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -993,6 +1712,9 @@ def main():
     p.add_argument("--asr-compute-type", default="int8")
     p.add_argument("--asr-threads", type=int, default=16)
     p.add_argument("--asr-batch-size", type=int, default=8)
+    p.add_argument("--stream-asr-model", default=None,
+                   help="optional smaller faster-whisper model for live sessions (e.g. base); "
+                        "default: the batch --asr-model")
     p.add_argument("--threads", type=int, default=16,
                    help="CPU threads for the diarization models")
     p.add_argument("--runs-dir", required=True)

@@ -1,0 +1,734 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 668c4a8..b636bda 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,7 @@ qt_add_qml_module(pond_system
+     URI Pond.System
+     VERSION 1.0
+     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Pond/System"
+-    SOURCES lockscreen/frontend/system/NetworkStatus.h lockscreen/frontend/system/Logind.h lockscreen/frontend/system/CapsLock.h lockscreen/frontend/system/Battery.h
++    SOURCES lockscreen/frontend/system/NetworkStatus.h lockscreen/frontend/system/Logind.h lockscreen/frontend/system/CapsLock.h lockscreen/frontend/system/Battery.h lockscreen/frontend/system/Fingerprint.h
+ )
+ target_include_directories(pond_system PRIVATE lockscreen/frontend/system)
+ target_link_libraries(pond_system PRIVATE KF6::NetworkManagerQt Qt6::DBus Qt6::Gui wayland-client)
+diff --git a/lockscreen/frontend/Layout.qml b/lockscreen/frontend/Layout.qml
+index d963e87..168a834 100644
+--- a/lockscreen/frontend/Layout.qml
++++ b/lockscreen/frontend/Layout.qml
+@@ -15,6 +15,7 @@ Item {
+     property string revealText: ""
+     property bool showPassword: false
+     property bool passwordTooltipVisible: false
++    property string fingerprintStatus: ""
+     readonly property bool revealContentVisible: lockDisplay.revealContentVisible
+     property alias displayPhase: lockDisplay.displayPhase
+     property bool interactive: true
+@@ -164,6 +165,28 @@ Item {
+                 FontMetrics { id: tooltipMetrics; font: passwordTooltip.font }
+             }
+ 
++            Text {
++                objectName: "fingerprintHint"
++                renderType: Text.CurveRendering
++                // The reader is armed; the accent is reserved for a miss.
++                readonly property var hint: ({
++                    ready: ["Scan fingerprint to unlock", theme.text],
++                    retry: ["Try again", theme.lavender],
++                    "no-match": ["Fingerprint not recognized", theme.lavender],
++                    blocked: ["Too many attempts", theme.error],
++                    error: ["Fingerprint reader unavailable", theme.error]
++                })[root.fingerprintStatus]
++                visible: opacity > 0
++                opacity: hint && root.interactive && lockDisplay.dateTimeVisible
++                    && root.controller.visibleCellCount === 13 && root.controller.animationState.inputLength === 0 ? 1 : 0
++                Behavior on opacity { NumberAnimation { duration: 150 } }
++                x: (canvas.width - width) / 2
++                y: 770 - (baselineOffset - tooltipMetrics.capitalHeight)
++                text: hint ? hint[0] : ""
++                color: hint ? hint[1] : theme.text
++                font: passwordTooltip.font
++            }
++
+             Text {
+                 renderType: Text.CurveRendering
+                 objectName: "capsLockCaps"
+diff --git a/lockscreen/frontend/Screen.qml b/lockscreen/frontend/Screen.qml
+index b95ba49..8df923f 100644
+--- a/lockscreen/frontend/Screen.qml
++++ b/lockscreen/frontend/Screen.qml
+@@ -14,6 +14,7 @@ Item {
+     property alias compositors: view.compositors
+     property alias compositorIndex: view.compositorIndex
+     property alias passwordTooltipVisible: view.passwordTooltipVisible
++    property alias fingerprintStatus: view.fingerprintStatus
+ 
+     signal userStepRequested(int direction)
+     signal compositorRequested(int index)
+diff --git a/lockscreen/frontend/system/Fingerprint.h b/lockscreen/frontend/system/Fingerprint.h
+new file mode 100644
+index 0000000..6789830
+--- /dev/null
++++ b/lockscreen/frontend/system/Fingerprint.h
+@@ -0,0 +1,328 @@
++#pragma once
++
++#include <QDBusConnection>
++#include <QDBusError>
++#include <QDBusMessage>
++#include <QDBusObjectPath>
++#include <QDBusPendingCallWatcher>
++#include <QDBusPendingReply>
++#include <QDBusVariant>
++#include <QObject>
++#include <QLoggingCategory>
++#include <QTimer>
++#include <QVariantList>
++#include <QtQml/qqmlregistration.h>
++
++Q_STATIC_LOGGING_CATEGORY(logFingerprint, "pond.system.fingerprint", QtWarningMsg)
++
++// Drives fprintd directly so the reader stays armed for the whole lock and a
++// touch unlocks without the keyboard. pam_fprintd cannot stand in: its verify
++// window only opens once a password has been submitted. The device is claimed
++// while active and verification restarts after every miss, up to maxMisses.
++class Fingerprint : public QObject {
++    Q_OBJECT
++    QML_ELEMENT
++    Q_PROPERTY(bool available READ available NOTIFY availableChanged)
++    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
++    Q_PROPERTY(bool verifying READ verifying NOTIFY verifyingChanged)
++    // "" while claiming, then "ready", "retry", "no-match", "blocked" or "error".
++    Q_PROPERTY(QString status READ status NOTIFY statusChanged)
++
++public:
++    explicit Fingerprint(QObject *parent = nullptr) : QObject(parent) {
++        systemBus().connect(login1, login1Path, login1Manager, "PrepareForSleep", this, SLOT(preparingForSleep(bool)));
++        // A lid close locks after the first PrepareForSleep has gone out, so
++        // the signal alone would miss it; ask for the current state too.
++        auto state = QDBusMessage::createMethodCall(login1, login1Path, propertiesInterface, "Get");
++        state << QString(login1Manager) << QStringLiteral("PreparingForSleep");
++        watch(state, [this](const QDBusPendingCall &call) {
++            QDBusPendingReply<QDBusVariant> reply(call);
++            if (reply.isValid())
++                setSleeping(reply.value().variant().toBool());
++        });
++        m_rearm.setSingleShot(true);
++        m_rearm.setInterval(rearmDelay);
++        connect(&m_rearm, &QTimer::timeout, this, [this] {
++            if (m_active && m_claimed && !m_verifying)
++                verify();
++        });
++        m_notice.setSingleShot(true);
++        m_notice.setInterval(noticeDelay);
++        connect(&m_notice, &QTimer::timeout, this, [this] {
++            if (m_verifying)
++                setStatus("ready");
++        });
++        // Nothing is claimed here, so `available` can drive UI before a lock.
++        watch(method(managerPath, managerInterface, "GetDefaultDevice"), [this](const QDBusPendingCall &call) {
++            QDBusPendingReply<QDBusObjectPath> reply(call);
++            if (reply.isError() || reply.value().path().isEmpty())
++                return;
++            qCDebug(logFingerprint) << "device" << reply.value().path();
++            m_device = reply.value();
++            systemBus().connect(service, reply.value().path(), deviceInterface, "VerifyStatus", this, SLOT(verifyStatus(QString,bool)));
++            // PolicyKit admits an active session without a prompt, and only an
++            // active session can be the one holding a lock.
++            watch(device("ListEnrolledFingers", {QString()}), [this](const QDBusPendingCall &call) {
++                QDBusPendingReply<QStringList> reply(call);
++                if (reply.isError())
++                    qCDebug(logFingerprint) << "no enrolled prints:" << reply.error().message();
++                setAvailable(reply.isValid() && !reply.value().isEmpty());
++            });
++        });
++    }
++    ~Fingerprint() override {
++        // fprintd drops the claim when the client vanishes, but stop the verify
++        // first so the next claimant (sudo, polkit) finds an idle device. A
++        // Claim still in flight lands after we are gone, so it gets its
++        // Release right behind it.
++        if (m_verifying)
++            send("VerifyStop");
++        if (m_claimed || m_claiming)
++            send("Release");
++    }
++    bool available() const { return m_available; }
++    bool active() const { return m_active; }
++    bool verifying() const { return m_verifying; }
++    QString status() const { return m_status; }
++    void setActive(bool active) {
++        if (active == m_active)
++            return;
++        m_active = active;
++        if (active)
++            arm();
++        else
++            stop();
++        emit activeChanged();
++    }
++
++signals:
++    void matched();
++    void availableChanged();
++    void activeChanged();
++    void verifyingChanged();
++    void statusChanged();
++
++private slots:
++    void preparingForSleep(bool preparing) {
++        setSleeping(preparing);
++    }
++    void setSleeping(bool sleeping) {
++        if (sleeping == m_sleeping)
++            return;
++        m_sleeping = sleeping;
++        if (sleeping) {
++            // Leave the claim and the run alone: cancelling and closing are USB
++            // transactions, and one caught by the suspend never completes,
++            // which leaves fprintd unable to open the reader again.
++            m_rearm.stop();
++            m_notice.stop();
++            return;
++        }
++        // Nothing of the run survived the suspend; stop it while the reader
++        // answers again, then begin anew.
++        stop();
++        arm();
++    }
++    void verifyStatus(const QString &result, bool done) {
++        // A run that was stopped reports once more, and other clients' runs are
++        // broadcast too; only a run we are waiting on counts.
++        if (!m_verifying)
++            return;
++        qCDebug(logFingerprint) << "status" << result << done;
++        if (result == "verify-match") {
++            setVerifying(false);
++            send("VerifyStop");
++            emit matched();
++        } else if (!done) {
++            // The scan was unreadable; verification is still running.
++            setStatus("retry");
++        } else {
++            setStatus(result == "verify-no-match" ? "no-match" : "error");
++            setVerifying(false);
++            const auto epoch = m_epoch;
++            watch(device("VerifyStop"), [this, epoch, result](const QDBusPendingCall &call) {
++                // Its final report has landed by the time the reply does.
++                if (epoch != m_epoch)
++                    return;
++                if (result != "verify-no-match" || ++m_misses >= maxMisses)
++                    fail(result == "verify-no-match" ? "blocked" : "error");
++                else
++                    m_rearm.start();
++            });
++        }
++    }
++
++private:
++    template <typename Done>
++    void watch(const QDBusMessage &call, Done done) {
++        auto *watcher = new QDBusPendingCallWatcher(systemBus().asyncCall(call), this);
++        connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, done = std::move(done)] {
++            watcher->deleteLater();
++            done(*watcher);
++        });
++    }
++    QDBusMessage device(const QString &method, const QVariantList &args = {}) const {
++        auto call = QDBusMessage::createMethodCall(service, m_device.path(), deviceInterface, method);
++        for (const auto &arg : args)
++            call << arg;
++        return call;
++    }
++    static QDBusMessage method(const QString &path, const QString &interface, const QString &method) {
++        return QDBusMessage::createMethodCall(service, path, interface, method);
++    }
++    static QDBusConnection systemBus() { return QDBusConnection::systemBus(); }
++    void send(const QString &method, const QVariantList &args = {}) {
++        systemBus().asyncCall(device(method, args));
++    }
++    // The one place that decides to take the reader.
++    void arm() {
++        if (m_active && m_available && !m_sleeping)
++            claim();
++    }
++    // Replies can land after stop() or fail() ran; m_epoch marks them stale.
++    void claim() {
++        if (!m_active || m_sleeping || m_claiming || m_claimed)
++            return;
++        m_claiming = true;
++        const auto epoch = m_epoch;
++        watch(device("Claim", {QString()}), [this, epoch](const QDBusPendingCall &call) {
++            m_claiming = false;
++            QDBusPendingReply<> reply(call);
++            // stop() ran while this was in flight: fprintd may have completed
++            // it anyway, and it would refuse this connection's next Claim.
++            if (epoch != m_epoch) {
++                if (!reply.isError())
++                    send("Release");
++                // Or wake got here first: the reader was given back, take it.
++                arm();
++                return;
++            }
++            // sudo or a polkit prompt may be holding the reader for a moment,
++            // and right after resume it may not be back yet. Only PolicyKit
++            // saying no is final.
++            if (reply.isError()) {
++                if (reply.error().name() != permissionDenied && ++m_claimRetries < maxClaimRetries) {
++                    // A run cut short can leave fprintd holding a claim for
++                    // this connection; Release is refused unless it is ours.
++                    if (reply.error().name() == alreadyInUse && m_claimRetries == 1)
++                        send("Release");
++                    qCDebug(logFingerprint) << "claim failed, trying again:" << reply.error().message();
++                    QTimer::singleShot(claimDelay, this, &Fingerprint::claim);
++                } else {
++                    qCWarning(logFingerprint) << "claim failed:" << reply.error().message();
++                    fail("error");
++                }
++                return;
++            }
++            m_claimRetries = 0;
++            m_claimed = true;
++            if (!m_sleeping)
++                verify();
++        });
++    }
++    void verify() {
++        const auto epoch = m_epoch;
++        setVerifying(true);
++        watch(device("VerifyStart", {QStringLiteral("any")}), [this, epoch](const QDBusPendingCall &call) {
++            if (epoch != m_epoch || m_sleeping)
++                return;
++            QDBusPendingReply<> reply(call);
++            if (reply.isError()) {
++                if (reply.error().name() == noEnrolledPrints)
++                    setAvailable(false);
++                qCWarning(logFingerprint) << "verify failed:" << reply.error().message();
++                release();
++                if (m_available && m_restarts++ < maxRestarts)
++                    QTimer::singleShot(restartDelay, this, &Fingerprint::arm);
++                else
++                    fail("error");
++                return;
++            }
++            m_restarts = 0;
++            qCDebug(logFingerprint) << "verifying";
++            // Let a miss stay readable while the reader is already armed again.
++            if (m_status == "no-match")
++                m_notice.start();
++            else
++                setStatus("ready");
++        });
++    }
++    void release() {
++        ++m_epoch;
++        m_rearm.stop();
++        m_notice.stop();
++        m_claimRetries = 0;
++        if (m_verifying) {
++            setVerifying(false);
++            send("VerifyStop");
++        }
++        if (m_claimed) {
++            m_claimed = false;
++            send("Release");
++        }
++    }
++    void stop() {
++        release();
++        m_misses = 0;
++        m_restarts = 0;
++        setStatus("");
++    }
++    // Gives the reader up until the next lock.
++    void fail(const QString &status) {
++        release();
++        setStatus(status);
++    }
++    void setAvailable(bool available) {
++        if (available != m_available) {
++            m_available = available;
++            emit availableChanged();
++        }
++        arm();
++    }
++    void setVerifying(bool verifying) {
++        if (verifying != m_verifying) {
++            m_verifying = verifying;
++            emit verifyingChanged();
++        }
++    }
++    void setStatus(const QString &status) {
++        if (status != m_status) {
++            m_status = status;
++            emit statusChanged();
++        }
++    }
++
++    static constexpr auto service = "net.reactivated.Fprint";
++    static constexpr auto managerPath = "/net/reactivated/Fprint/Manager";
++    static constexpr auto managerInterface = "net.reactivated.Fprint.Manager";
++    static constexpr auto deviceInterface = "net.reactivated.Fprint.Device";
++    static constexpr auto alreadyInUse = "net.reactivated.Fprint.Error.AlreadyInUse";
++    static constexpr auto permissionDenied = "net.reactivated.Fprint.Error.PermissionDenied";
++    static constexpr auto noEnrolledPrints = "net.reactivated.Fprint.Error.NoEnrolledPrints";
++    static constexpr auto login1 = "org.freedesktop.login1";
++    static constexpr auto login1Path = "/org/freedesktop/login1";
++    static constexpr auto login1Manager = "org.freedesktop.login1.Manager";
++    static constexpr auto propertiesInterface = "org.freedesktop.DBus.Properties";
++    static constexpr int maxMisses = 3;
++    static constexpr int maxClaimRetries = 10;
++    static constexpr int claimDelay = 500;
++    static constexpr int maxRestarts = 3;
++    static constexpr int restartDelay = 1000;
++    static constexpr int rearmDelay = 250;
++    static constexpr int noticeDelay = 1500;
++
++    QDBusObjectPath m_device;
++    QTimer m_rearm;
++    QTimer m_notice;
++    bool m_available = false;
++    bool m_active = false;
++    bool m_sleeping = false;
++    bool m_claiming = false;
++    bool m_claimed = false;
++    bool m_verifying = false;
++    int m_epoch = 0;
++    int m_claimRetries = 0;
++    int m_restarts = 0;
++    int m_misses = 0;
++    QString m_status;
++};
+diff --git a/lockscreen/frontend/system/Logind.h b/lockscreen/frontend/system/Logind.h
+index baad765..2984592 100644
+--- a/lockscreen/frontend/system/Logind.h
++++ b/lockscreen/frontend/system/Logind.h
+@@ -1,31 +1,40 @@
+ #pragma once
+ 
++#include <QDBusArgument>
+ #include <QDBusConnection>
+ #include <QDBusMessage>
+ #include <QDBusObjectPath>
+ #include <QDBusReply>
+ #include <QDBusUnixFileDescriptor>
++#include <QFileInfo>
+ #include <QObject>
+ #include <QtQml/qqmlregistration.h>
++#include <unistd.h>
+ 
+ class Logind : public QObject {
+     Q_OBJECT
+     QML_ELEMENT
+     Q_PROPERTY(bool sleepInhibited READ sleepInhibited WRITE setSleepInhibited NOTIFY sleepInhibitedChanged)
+     Q_PROPERTY(bool preparingForSleep READ preparingForSleep NOTIFY preparingForSleepChanged)
++    // An immurok daemon is installed. niri publishes the lock as the session's
++    // LockedHint, the daemon reads it and, when its sensor then matches, has
++    // logind unlock the session, which arrives as unlockRequested().
++    Q_PROPERTY(bool unlockAgent READ unlockAgent CONSTANT)
+ 
+ public:
+     explicit Logind(QObject *parent = nullptr) : QObject(parent) {
+         auto bus = QDBusConnection::systemBus();
+         bus.connect(service, managerPath, managerInterface, "PrepareForSleep", this, SLOT(prepareForSleep(bool)));
+-        auto call = QDBusMessage::createMethodCall(service, managerPath, managerInterface, "GetSession");
+-        call << QStringLiteral("auto");
+-        QDBusReply<QDBusObjectPath> session = bus.call(call);
+-        if (session.isValid())
+-            bus.connect(service, session.value().path(), "org.freedesktop.login1.Session", "Lock", this, SIGNAL(lockRequested()));
++        m_session = session();
++        if (isSession(m_session)) {
++            bus.connect(service, m_session.path(), sessionInterface, "Lock", this, SIGNAL(lockRequested()));
++            bus.connect(service, m_session.path(), sessionInterface, "Unlock", this, SIGNAL(unlockRequested()));
++        }
+     }
+     bool sleepInhibited() const { return m_inhibitor.isValid(); }
+     bool preparingForSleep() const { return m_preparingForSleep; }
++    // The socket stays whether or not the daemon is running.
++    bool unlockAgent() const { return QFileInfo::exists(QStringLiteral("/run/immurok/pam.sock")); }
+     void setSleepInhibited(bool inhibited) {
+         if (inhibited == sleepInhibited())
+             return;
+@@ -43,6 +52,7 @@ signals:
+     void sleepInhibitedChanged();
+     void preparingForSleepChanged();
+     void lockRequested();
++    void unlockRequested();
+ 
+ private slots:
+     void prepareForSleep(bool preparing) {
+@@ -51,9 +61,50 @@ private slots:
+     }
+ 
+ private:
++    // The session this process belongs to. "auto" answers only for a caller
++    // inside the session's cgroup, which a compositor started as a user unit
++    // is not (niri on NixOS): the display manager's id stands in, and after
++    // that the user's graphical session.
++    static QDBusObjectPath session() {
++        QDBusObjectPath path = getSession(QStringLiteral("auto"));
++        if (!isSession(path))
++            path = getSession(QString::fromLocal8Bit(qgetenv("XDG_SESSION_ID")));
++        if (isSession(path))
++            return path;
++        auto call = QDBusMessage::createMethodCall(service, QStringLiteral("/org/freedesktop/login1/user/_") + QString::number(getuid()), propertiesInterface, "Get");
++        call << QString(userInterface) << QStringLiteral("Display");
++        QDBusReply<QDBusVariant> reply = systemBus().call(call);
++        if (reply.isValid()) {
++            QString id;
++            QDBusArgument argument = reply.value().variant().value<QDBusArgument>();
++            argument.beginStructure();
++            argument >> id >> path;
++            argument.endStructure();
++        }
++        return path;
++    }
++    static QDBusObjectPath getSession(const QString &id) {
++        if (id.isEmpty())
++            return {};
++        auto call = QDBusMessage::createMethodCall(service, managerPath, managerInterface, "GetSession");
++        call << id;
++        QDBusReply<QDBusObjectPath> reply = systemBus().call(call);
++        return reply.isValid() ? reply.value() : QDBusObjectPath();
++    }
++    // A user with no graphical session has "/" for one.
++    static bool isSession(const QDBusObjectPath &path) {
++        const QString value = path.path();
++        return !value.isEmpty() && value != QLatin1String("/");
++    }
++    static QDBusConnection systemBus() { return QDBusConnection::systemBus(); }
++
+     static constexpr auto service = "org.freedesktop.login1";
+     static constexpr auto managerPath = "/org/freedesktop/login1";
+     static constexpr auto managerInterface = "org.freedesktop.login1.Manager";
++    static constexpr auto sessionInterface = "org.freedesktop.login1.Session";
++    static constexpr auto userInterface = "org.freedesktop.login1.User";
++    static constexpr auto propertiesInterface = "org.freedesktop.DBus.Properties";
+     QDBusUnixFileDescriptor m_inhibitor;
++    QDBusObjectPath m_session;
+     bool m_preparingForSleep = false;
+ };
+diff --git a/lockscreen/session/Session.qml b/lockscreen/session/Session.qml
+index 0a6ceef..2b15d78 100644
+--- a/lockscreen/session/Session.qml
++++ b/lockscreen/session/Session.qml
+@@ -4,6 +4,7 @@ import Quickshell
+ import Quickshell.Wayland
+ import "." as Session
+ import "../frontend" as Frontend
++import Pond.System
+ 
+ Item {
+     id: root
+@@ -13,6 +14,7 @@ Item {
+     property bool wifiConnected: false
+     property bool hour24: false
+     property list<string> presentationOutputs: []
++    property bool fingerprintUnlock: true
+     readonly property bool secure: lockSession.secure
+     function holdsLock() { return lockSession.locked; }
+     readonly property bool configuredOutputPresent: Quickshell.screens.some(screen => presentationOutputs.includes(screen.name))
+@@ -23,7 +25,28 @@ Item {
+         return !configuredOutputPresent || presentationOutputs.includes(screen.name);
+     }
+ 
++    function fingerprintUnlocked() {
++        // A finger is not input, so the displays the idle fade turned off
++        // would stay dark through the unlock.
++        Quickshell.execDetached(["niri", "msg", "action", "power-on-monitors"]);
++        flow.fingerprintMatched();
++    }
++
+     Authentication { id: auth }
++    Fingerprint {
++        id: fingerprint
++        active: root.fingerprintUnlock && lockSession.locked
++        onMatched: root.fingerprintUnlocked()
++    }
++    Logind {
++        id: logind
++        // immurok's daemon unlocks through logind: when its sensor matches
++        // while niri has the session's LockedHint set, it has logind unlock
++        // the session, which is this signal. Nothing sets that request apart
++        // from any other process of the user's asking logind the same, so the
++        // signal is a match only where such an agent is installed.
++        onUnlockRequested: if (logind.unlockAgent && root.fingerprintUnlock) root.fingerprintUnlocked()
++    }
+     Session.Transition {
+         id: handoff
+         controller: ui.controller
+@@ -61,6 +84,8 @@ Item {
+                 anchors.fill: parent
+                 controller: ui
+                 showPresentation: surface.showPresentation
++                fingerprintStatus: fingerprint.active && fingerprint.available ? fingerprint.status
++                    : logind.unlockAgent && root.fingerprintUnlock && lockSession.locked ? "ready" : ""
+                 displayName: root.displayName
+                 wifiConnected: root.wifiConnected
+                 hour24: root.hour24
+diff --git a/lockscreen/session/SessionController.qml b/lockscreen/session/SessionController.qml
+index 43d4428..4d81c37 100644
+--- a/lockscreen/session/SessionController.qml
++++ b/lockscreen/session/SessionController.qml
+@@ -8,6 +8,7 @@ Item {
+     required property var frontend
+     property string phase: "editing"
+     property bool transitionFailed: false
++    property bool fingerprintPending: false
+ 
+     signal releaseRequested
+     signal finished
+@@ -24,9 +25,36 @@ Item {
+         if (phase !== "authenticating")
+             return;
+         phase = "editing";
++        if (fingerprintPending) {
++            // A finger matched while the password was still being checked.
++            fingerprintPending = false;
++            approve();
++            return;
++        }
+         frontend.authenticationFailed();
+     }
+ 
++    function fingerprintMatched() {
++        if (phase === "editing") {
++            // Drop a half-typed password with its animation state, so the
++            // success run starts from the resting grid.
++            frontend.controller.reset();
++            approve();
++        } else if (phase === "authenticating") {
++            fingerprintPending = true;
++        }
++    }
++
++    // The success run is the same whichever factor answered.
++    function approve() {
++        phase = "approving";
++        authentication.pamReady = false;
++        transitionFailed = false;
++        frontend.authenticationSucceeded();
++        successDeadline.restart();
++        transition.active = true;
++    }
++
+     function tryHandoff() {
+         if (phase !== "waiting")
+             return;
+@@ -47,6 +75,7 @@ Item {
+             return;
+         const needsRelease = phase !== "exiting";
+         phase = "finished";
++        fingerprintPending = false;
+         successDeadline.stop();
+         handoffDeadline.stop();
+         transition.active = false;
+@@ -78,12 +107,7 @@ Item {
+         function onSucceeded() {
+             if (root.phase !== "authenticating")
+                 return;
+-            root.phase = "approving";
+-            root.authentication.pamReady = false;
+-            root.transitionFailed = false;
+-            root.frontend.authenticationSucceeded();
+-            successDeadline.restart();
+-            root.transition.active = true;
++            root.approve();
+         }
+         function onRejected(result) { root.reject(); }
+         function onAuthenticationError(message) {
+diff --git a/lockscreen/session/Shell.qml b/lockscreen/session/Shell.qml
+index 073590a..f29dea1 100644
+--- a/lockscreen/session/Shell.qml
++++ b/lockscreen/session/Shell.qml
+@@ -28,6 +28,18 @@ ShellRoot {
+     }
+ 
+     SessionInfo { id: info }
++    FileView {
++        id: fingerprint
++        property bool unlock: true
++        path: StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/pond-interface/fingerprint.json"
++        printErrors: false
++        watchChanges: true
++        onFileChanged: reload()
++        onLoaded: {
++            try { unlock = JSON.parse(text()).fingerprint !== false; }
++            catch (e) { console.warn("Fingerprint unlock:", e); }
++        }
++    }
+     NetworkStatus { id: network }
+     FileView {
+         id: dateTime
+@@ -56,6 +68,7 @@ ShellRoot {
+             hour24: dateTime.hour24
+             powerBackend: power
+             presentationOutputs: (Quickshell.env("POND_LOCK_OUTPUTS") || "").split(",").filter(name => name.length > 0)
++            fingerprintUnlock: fingerprint.unlock
+             onFinished: locker.active = false
+         }
+     }
+diff --git a/shell/settings/system/Lock.qml b/shell/settings/system/Lock.qml
+index 61ff026..1be3583 100644
+--- a/shell/settings/system/Lock.qml
++++ b/shell/settings/system/Lock.qml
+@@ -4,6 +4,7 @@ import "." as System
+ import ".." as Settings
+ import "../../battery" as Battery
+ import "../.." as Shell
++import Pond.System
+ 
+ Settings.Modal {
+   id: root
+@@ -45,7 +46,19 @@ Settings.Modal {
+         onClicked: root.openDropdown(modelData.key, field)
+       }
+     }
++    Settings.Field {
++      objectName: "lockFingerprint"
++      visible: fingerprint.available || logind.unlockAgent
++      width: fields.width; toggle: true
++      title: "Unlock with fingerprint"
++      checked: System.Unlock.fingerprint
++      opacity: root.dropdownField ? 0.3 : 1
++      enabled: !root.dropdownField
++      onToggled: checked => System.Unlock.setFingerprint(checked)
++    }
+   }
++  Fingerprint { id: fingerprint }
++  Logind { id: logind }
+   overlay: [
+     Settings.Switcher {
+       objectName: "lockPower"
+diff --git a/shell/settings/system/Unlock.qml b/shell/settings/system/Unlock.qml
+new file mode 100644
+index 0000000..9cad64b
+--- /dev/null
++++ b/shell/settings/system/Unlock.qml
+@@ -0,0 +1,27 @@
++pragma Singleton
++import QtQuick
++import QtCore
++import Quickshell
++import Quickshell.Io
++
++Singleton {
++  id: root
++  property bool fingerprint: true
++
++  function setFingerprint(enabled) {
++    fingerprint = enabled;
++    file.setText(JSON.stringify({fingerprint: fingerprint}) + "\n");
++  }
++
++  FileView {
++    id: file
++    path: StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/pond-interface/fingerprint.json"
++    printErrors: false
++    watchChanges: true
++    onFileChanged: reload()
++    onLoaded: {
++      try { root.fingerprint = JSON.parse(text()).fingerprint !== false; }
++      catch (e) { console.warn("Fingerprint unlock:", e); }
++    }
++  }
++}

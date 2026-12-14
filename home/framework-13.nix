@@ -2,7 +2,6 @@
 {
   config,
   pkgs,
-  lib,
   ...
 }:
 
@@ -37,7 +36,7 @@
     framework-tool
     via
     dualsensectl
-    nvtopPackages.amd
+    nvtop
 
     # Terminal
     warp-terminal
@@ -47,6 +46,10 @@
     gjs
     vte
     android-studio
+
+    # Speech
+    crispasr
+    cohere-transcribe
 
     # Cosmic DE
     cosmic-term

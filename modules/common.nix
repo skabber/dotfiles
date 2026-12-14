@@ -28,7 +28,7 @@
   boot.loader.systemd-boot.enable = true;
   boot.loader.systemd-boot.configurationLimit = 10;
   boot.loader.efi.canTouchEfiVariables = true;
-  boot.kernelPackages = pkgs.linuxPackages_latest;
+  boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
 
   # Graphical boot splash
   boot.plymouth.enable = true;
@@ -68,6 +68,20 @@
   nixpkgs.overlays = [
     (final: prev: {
       rocmPackages = (import prev.path { system = prev.stdenv.hostPlatform.system; }).rocmPackages;
+    })
+    # btop resolves its libs via DT_RPATH rather than RUNPATH: dev shells that
+    # export an older stdenv.cc.cc.lib on LD_LIBRARY_PATH (crumpet-app,
+    # whisperx-rocm, ...) shadow RUNPATH and btop dies with "version
+    # `GLIBCXX_3.4.35' not found"; RPATH is searched before LD_LIBRARY_PATH.
+    # Runs in postPatchelf because upstream's --add-rpath (rocmSupport) flips
+    # an existing RPATH back to RUNPATH.
+    (final: prev: {
+      btop = prev.btop.overrideAttrs (old: {
+        postPhases = lib.unique ((old.postPhases or [ ]) ++ [ "postPatchelf" ]);
+        postPatchelf = (old.postPatchelf or "") + ''
+          patchelf --force-rpath --set-rpath "$(patchelf --print-rpath "$out/bin/btop")" "$out/bin/btop"
+        '';
+      });
     })
     # python312 remains only as the interpreter for runtime venvs (moss's
     # vllm, freetoken's uv) — nothing consumes python312Packages anymore, so

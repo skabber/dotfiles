@@ -8,14 +8,14 @@ with lib;
 let
   cfg = config.llama-mtp;
 
-  version = "b10909-mix-bea84f7";
+  version = "b13121-mix-284758d";
 
   dist = pkgs.runCommand "llama-mtp-${version}"
     {
       # flat tarball, no top-level directory
       source = pkgs.fetchurl {
         url = "https://github.com/unslothai/llama.cpp/releases/download/${version}/app-${version}-linux-x64-vulkan.tar.gz";
-        hash = "sha256-2QqS2LzxzFECymSyWHoPc33uCNi66PfJo6kf1j27SxM=";
+        hash = "sha256-vkCKXY8q3MdBgRdlDcTvkNMZnt5q8h5xmbxoDANksb0=";
       };
     }
     ''
@@ -29,13 +29,14 @@ in
 
     model = mkOption {
       type = types.str;
-      example = "/home/jay/.lmstudio/models/unsloth/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf";
+      example = "/home/jay/.lmstudio/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
       description = "Path to the main GGUF (first shard for multi-file splits).";
     };
 
     draftModel = mkOption {
-      type = types.str;
-      description = "Path to the MTP draft head GGUF.";
+      type = types.nullOr types.str;
+      default = null;
+      description = "Path to a separate MTP draft head GGUF; leave null when the main GGUF already embeds the MTP head.";
     };
 
     host = mkOption {
@@ -86,6 +87,8 @@ in
       description = "Start the service automatically at boot.";
     };
 
+    stopOnSleep = mkEnableOption "stopping the server before the system sleeps and starting it again after resume";
+
     openFirewall = mkOption {
       type = types.bool;
       default = false;
@@ -117,13 +120,26 @@ in
         Type = "exec";
         User = cfg.user;
         SupplementaryGroups = [ "video" "render" ];
+        ExecStop = [
+          "-+${pkgs.iproute2}/bin/ss -K state established state fin-wait-1 state fin-wait-2 \"( sport = :${toString cfg.port} )\""
+        ];
+        ExecStartPre = pkgs.writeShellScript "llama-mtp-wait-port" ''
+          for _ in $(${pkgs.coreutils}/bin/seq 1 70); do
+            ${pkgs.iproute2}/bin/ss -H -tan state time-wait "( sport = :${toString cfg.port} )" | ${pkgs.gnugrep}/bin/grep -q . || exit 0
+            ${pkgs.coreutils}/bin/sleep 1
+          done
+        '';
         ExecStart = concatStringsSep " " ([
           "${pkgs.steam-run}/bin/steam-run"
           "${dist}/opt/llama-mtp/llama-server"
           "-m"
           cfg.model
+        ]
+        ++ optionals (cfg.draftModel != null) [
           "-md"
           cfg.draftModel
+        ]
+        ++ [
           "--spec-type"
           "draft-mtp"
           "--spec-draft-n-max"
@@ -146,10 +162,28 @@ in
         ] ++ cfg.extraArgs);
         Restart = "on-failure";
         RestartSec = "10s";
-        # First start pages in ~90 GB of mmap'd weights
+        # First start may page in the model's mmap'd weights from a cold cache
         TimeoutStartSec = "15min";
         TimeoutStopSec = "60s";
       };
+    };
+
+    powerManagement = mkIf cfg.stopOnSleep {
+      powerDownCommands = ''
+        state=$(${pkgs.systemd}/bin/systemctl is-active llama-mtp.service || true)
+        case "$state" in
+          active | activating)
+            ${pkgs.coreutils}/bin/touch /run/llama-mtp-resume
+            ${pkgs.systemd}/bin/systemctl stop llama-mtp.service || true
+            ;;
+        esac
+      '';
+      resumeCommands = ''
+        if [ -e /run/llama-mtp-resume ]; then
+          ${pkgs.coreutils}/bin/rm -f /run/llama-mtp-resume
+          ${pkgs.systemd}/bin/systemctl start llama-mtp.service || true
+        fi
+      '';
     };
 
     networking.firewall = mkIf cfg.openFirewall {

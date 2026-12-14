@@ -31,12 +31,14 @@
 
   # Classic speaker diarization + faster-whisper, CPU only so the GPU stays
   # with Ollama; same jobs API and port (7862) as nixos-ripper. Laptop
-  # values: 8 threads on 8C/16T, and the small ASR model from the local HF cache.
+  # values: 8 threads on 8C/16T, the small ASR model from the local HF cache
+  # for batch jobs, and base for live sessions (latency).
   speaker-diarize = {
     enable = true;
     serve = true;
     enableTranscription = true;
     asrModel = "small";
+    streamAsrModel = "base";
     threads = 8;
     asrThreads = 8;
   };
