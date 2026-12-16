@@ -75,6 +75,14 @@ in
       description = "Maximum draft tokens per speculative step.";
     };
 
+    cpuMoe = mkEnableOption "keeping all Mixture-of-Experts weights on the CPU while the rest of each layer stays on the GPU";
+
+    moeCacheMiB = mkOption {
+      type = types.nullOr types.ints.unsigned;
+      default = null;
+      description = "GPU cache size in MiB for the experts cpuMoe keeps on the CPU; null disables it.";
+    };
+
     user = mkOption {
       type = types.str;
       default = "jay";
@@ -152,6 +160,13 @@ in
           (toString cfg.gpuLayers)
           "-t"
           (toString cfg.threads)
+        ]
+        ++ optionals cfg.cpuMoe [ "-cmoe" ]
+        ++ optionals (cfg.moeCacheMiB != null) [
+          "--moe-cache-mib"
+          (toString cfg.moeCacheMiB)
+        ]
+        ++ [
           "-fa"
           "on"
           "--jinja"
