@@ -26,7 +26,7 @@ with lib;
 let
   cfg = config.services.immurok;
 
-  version = "0.9.4";
+  version = "0.9.5-beta";
 
   pythonEnv = pkgs.python3.withPackages (ps: [
     ps.dbus-fast
@@ -41,10 +41,10 @@ let
       owner = "immurok";
       repo = "app-linux-rs";
       rev = "v${version}";
-      hash = "sha256-DyPXYTilZvw3XYPZTerdHP2q3uWNXGm2MAXv5BkotNg=";
+      hash = "sha256-buFmAEOkUQ8gOHOJwMRnmAAgNamNCX3imtAZwvYiHqs=";
     };
 
-    cargoHash = "sha256-iohheKYsPlw+LuZVz+900Adbr22RM4/Yqtn6K2d3oSA=";
+    cargoHash = "sha256-n+nCB1Pux+iQvhalZI31DUH/iedX0fWLWRLCxtzH00w=";
 
     # The daemon never tears down a link BlueZ reports as Connected whose GATT
     # services never resolved (Connect() is a no-op on it), so a connect race

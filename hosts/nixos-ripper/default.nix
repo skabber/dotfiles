@@ -17,6 +17,7 @@
     ../../modules/services/flatpak.nix
     ../../modules/services/crucial-x8.nix
     ../../modules/services/immurok.nix
+    ../../modules/services/llama-mtp.nix
     ../../modules/services/moss-transcribe.nix
     ../../modules/services/speaker-diarize.nix
     ../../modules/services/minidlna.nix
@@ -203,6 +204,27 @@
   # desktop. Verify output sanity on a known transcript after upgrades.
   ollama.flashAttention = true;
   ollama.kvCacheType = "q8_0";
+  # llama.cpp (unsloth fork) with MTP speculative decoding: Qwen4-35B-A3B on
+  # port 1234, same build and flags as framework-13 except the experts stay
+  # on the CPU: the 16 GB card holds only ~22 of 40 whole layers (~25 tok/s,
+  # card full), while experts-on-CPU does ~31 tok/s generation and ~340 tok/s
+  # prefill in 6 GB of VRAM. On-demand like MOSS so the card stays free for
+  # Ollama/MOSS; moeCacheMiB = 8000 plus "-ub" "2048" reaches ~40 tok/s but
+  # fills the card.
+  llama-mtp = {
+    enable = true;
+    autoStart = false;
+    model = "/home/jay/.lmstudio/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
+    gpuLayers = 999;
+    cpuMoe = true;
+    threads = 32;
+    extraArgs = [
+      "--load-mode" "mmap"
+      "--lazy-mode" "on"
+      "-ot" "per_layer_token_embd=CPU"
+    ];
+  };
+
   # Read-only VRAM endpoint for crumpet's GPU steward (remote/tailnet use)
   gpu-status.enable = true;
   sunshine.enable = true;
@@ -251,6 +273,7 @@
       "speaker-diarize.service"
       "tailscale-serve-speaker-diarize.service"
       "ollama.service"
+      "llama-mtp.service"
       "sunshine.service"
       "jellyfin.service"
     ];
