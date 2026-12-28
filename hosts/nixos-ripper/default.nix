@@ -209,19 +209,22 @@
   # on the CPU: the 16 GB card holds only ~22 of 40 whole layers (~25 tok/s,
   # card full), while experts-on-CPU does ~31 tok/s generation and ~340 tok/s
   # prefill in 6 GB of VRAM. On-demand like MOSS so the card stays free for
-  # Ollama/MOSS; moeCacheMiB = 8000 plus "-ub" "2048" reaches ~40 tok/s but
-  # fills the card.
+  # Ollama/MOSS. llama-mtp-cached.service is the same server with an 8 GB GPU
+  # expert cache (~40 tok/s, same prefill) that takes the whole card instead:
+  # it stops Ollama and the plain unit, and starting either of those stops it.
   llama-mtp = {
     enable = true;
     autoStart = false;
     model = "/home/jay/.lmstudio/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf";
     gpuLayers = 999;
     cpuMoe = true;
+    cachedVariantMiB = 8000;
     threads = 32;
     extraArgs = [
       "--load-mode" "mmap"
       "--lazy-mode" "on"
       "-ot" "per_layer_token_embd=CPU"
+      "-ub" "2048"
     ];
   };
 
@@ -274,6 +277,7 @@
       "tailscale-serve-speaker-diarize.service"
       "ollama.service"
       "llama-mtp.service"
+      "llama-mtp-cached.service"
       "sunshine.service"
       "jellyfin.service"
     ];

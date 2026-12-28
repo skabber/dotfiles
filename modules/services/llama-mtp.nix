@@ -77,10 +77,10 @@ in
 
     cpuMoe = mkEnableOption "keeping all Mixture-of-Experts weights on the CPU while the rest of each layer stays on the GPU";
 
-    moeCacheMiB = mkOption {
+    cachedVariantMiB = mkOption {
       type = types.nullOr types.ints.unsigned;
       default = null;
-      description = "GPU cache size in MiB for the experts cpuMoe keeps on the CPU; null disables it.";
+      description = "When set, also define llama-mtp-cached.service: the same server with a GPU cache of this size in MiB for the experts cpuMoe keeps on the CPU, meant to take the whole card.";
     };
 
     user = mkOption {
@@ -117,14 +117,50 @@ in
     };
   };
 
-  config = mkIf cfg.enable {
-    systemd.services.llama-mtp = {
-      description = "llama.cpp (unsloth fork) MTP speculative server";
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      wantedBy = optionals cfg.autoStart [ "multi-user.target" ];
-      environment = cfg.environment;
-      serviceConfig = {
+  config = mkIf cfg.enable (
+    let
+      hasCachedVariant = cfg.cachedVariantMiB != null;
+
+      serverArgs = moeCacheMiB: concatStringsSep " " ([
+        "${pkgs.steam-run}/bin/steam-run"
+        "${dist}/opt/llama-mtp/llama-server"
+        "-m"
+        cfg.model
+      ]
+      ++ optionals (cfg.draftModel != null) [
+        "-md"
+        cfg.draftModel
+      ]
+      ++ [
+        "--spec-type"
+        "draft-mtp"
+        "--spec-draft-n-max"
+        (toString cfg.specDraftMax)
+        "-c"
+        (toString cfg.contextLength)
+        "-np"
+        "1"
+        "-ngl"
+        (toString cfg.gpuLayers)
+        "-t"
+        (toString cfg.threads)
+      ]
+      ++ optionals cfg.cpuMoe [ "-cmoe" ]
+      ++ optionals (moeCacheMiB != null) [
+        "--moe-cache-mib"
+        (toString moeCacheMiB)
+      ]
+      ++ [
+        "-fa"
+        "on"
+        "--jinja"
+        "--host"
+        cfg.host
+        "--port"
+        (toString cfg.port)
+      ] ++ cfg.extraArgs);
+
+      commonServiceConfig = {
         Type = "exec";
         User = cfg.user;
         SupplementaryGroups = [ "video" "render" ];
@@ -137,72 +173,67 @@ in
             ${pkgs.coreutils}/bin/sleep 1
           done
         '';
-        ExecStart = concatStringsSep " " ([
-          "${pkgs.steam-run}/bin/steam-run"
-          "${dist}/opt/llama-mtp/llama-server"
-          "-m"
-          cfg.model
-        ]
-        ++ optionals (cfg.draftModel != null) [
-          "-md"
-          cfg.draftModel
-        ]
-        ++ [
-          "--spec-type"
-          "draft-mtp"
-          "--spec-draft-n-max"
-          (toString cfg.specDraftMax)
-          "-c"
-          (toString cfg.contextLength)
-          "-np"
-          "1"
-          "-ngl"
-          (toString cfg.gpuLayers)
-          "-t"
-          (toString cfg.threads)
-        ]
-        ++ optionals cfg.cpuMoe [ "-cmoe" ]
-        ++ optionals (cfg.moeCacheMiB != null) [
-          "--moe-cache-mib"
-          (toString cfg.moeCacheMiB)
-        ]
-        ++ [
-          "-fa"
-          "on"
-          "--jinja"
-          "--host"
-          cfg.host
-          "--port"
-          (toString cfg.port)
-        ] ++ cfg.extraArgs);
         Restart = "on-failure";
         RestartSec = "10s";
         # First start may page in the model's mmap'd weights from a cold cache
         TimeoutStartSec = "15min";
         TimeoutStopSec = "60s";
       };
-    };
+    in
+    {
+      systemd.services.llama-mtp = {
+        description = "llama.cpp (unsloth fork) MTP speculative server";
+        after = [ "network-online.target" ] ++ optionals hasCachedVariant [ "llama-mtp-cached.service" ];
+        wants = [ "network-online.target" ];
+        wantedBy = optionals cfg.autoStart [ "multi-user.target" ];
+        inherit (cfg) environment;
+        serviceConfig = commonServiceConfig // {
+          ExecStart = serverArgs null;
+        };
+        unitConfig.Conflicts = optionals hasCachedVariant [ "llama-mtp-cached.service" ];
+      };
 
-    powerManagement = mkIf cfg.stopOnSleep {
-      powerDownCommands = ''
-        state=$(${pkgs.systemd}/bin/systemctl is-active llama-mtp.service || true)
-        case "$state" in
-          active | activating)
-            ${pkgs.coreutils}/bin/touch /run/llama-mtp-resume
-            ${pkgs.systemd}/bin/systemctl stop llama-mtp.service || true
-            ;;
-        esac
-      '';
-      resumeCommands = ''
-        if [ -e /run/llama-mtp-resume ]; then
-          ${pkgs.coreutils}/bin/rm -f /run/llama-mtp-resume
-          ${pkgs.systemd}/bin/systemctl start llama-mtp.service || true
-        fi
-      '';
-    };
+      # The cache wants the whole card, so this unit, llama-mtp.service and
+      # ollama.service never run together: starting one stops the others.
+      systemd.services.llama-mtp-cached = mkIf hasCachedVariant {
+        description = "llama.cpp (unsloth fork) MTP speculative server with a GPU MoE expert cache";
+        after = [
+          "network-online.target"
+          "llama-mtp.service"
+          "ollama.service"
+        ];
+        wants = [ "network-online.target" ];
+        unitConfig.Conflicts = [
+          "llama-mtp.service"
+          "ollama.service"
+        ];
+        inherit (cfg) environment;
+        serviceConfig = commonServiceConfig // {
+          ExecStart = serverArgs cfg.cachedVariantMiB;
+        };
+      };
 
-    networking.firewall = mkIf cfg.openFirewall {
-      allowedTCPPorts = [ cfg.port ];
-    };
-  };
+      powerManagement = mkIf cfg.stopOnSleep {
+        powerDownCommands = ''
+          state=$(${pkgs.systemd}/bin/systemctl is-active llama-mtp.service || true)
+          case "$state" in
+            active | activating)
+              ${pkgs.coreutils}/bin/touch /run/llama-mtp-resume
+              ${pkgs.systemd}/bin/systemctl stop llama-mtp.service || true
+              ;;
+          esac
+        '';
+        resumeCommands = ''
+          if [ -e /run/llama-mtp-resume ]; then
+            ${pkgs.coreutils}/bin/rm -f /run/llama-mtp-resume
+            ${pkgs.systemd}/bin/systemctl start llama-mtp.service || true
+          fi
+        '';
+      };
+
+      networking.firewall = mkIf cfg.openFirewall {
+        allowedTCPPorts = [ cfg.port ];
+      };
+    }
+  );
 }
