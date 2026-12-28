@@ -84,10 +84,39 @@ let
   # package answers to that name. CrispASR takes whisper.cpp's command line
   # verbatim; its clean mode drops fillers and repetitions, the cleanup
   # hyprvoice would otherwise need an LLM pass for.
+  #
+  # It is also where the take is level-normalized: a webcam mic puts speech
+  # near its own noise floor, and Cohere returns nothing below about -5 dB SNR
+  # (measured against a -49 dBFS floor). dynaudnorm keeps it transcribing to
+  # roughly -13 dB without touching clean audio; the afftdn denoiser did not
+  # help, nor did CrispASR's --sensitivity presets.
   whisperCli =
     if hyprvoice.engine == "crispasr" then
       pkgs.writeShellScriptBin "whisper-cli" ''
-        exec ${pkgs.crispasr}/bin/crispasr --transcript-mode clean "$@"
+        set -euo pipefail
+        # hyprvoice runs: whisper-cli -m MODEL -l LANG -nt -np -f FILE [-t N]
+        orig=("$@")
+        input=
+        args=()
+        while [ $# -gt 0 ]; do
+          case $1 in
+            -f) input=$2; shift 2 ;;
+            *) args+=("$1"); shift ;;
+          esac
+        done
+        [ -n "$input" ] || exec ${pkgs.crispasr}/bin/crispasr --transcript-mode clean "''${orig[@]}"
+        prepared="''${input%.wav}.norm.wav"
+        trap '${pkgs.coreutils}/bin/rm -f "$prepared"' EXIT
+        if ${pkgs.ffmpeg-headless}/bin/ffmpeg -nostdin -v error -y -i "$input" \
+          -af dynaudnorm=f=100:g=7:m=20 -ar 16000 -ac 1 -c:a pcm_s16le "$prepared"; then
+          input=$prepared
+        else
+          # Leave the take as recorded.
+          ${pkgs.coreutils}/bin/rm -f "$prepared"
+        fi
+        status=0
+        ${pkgs.crispasr}/bin/crispasr --transcript-mode clean "''${args[@]}" -f "$input" || status=$?
+        exit $status
       ''
     else
       pkgs.whisper-cpp;
