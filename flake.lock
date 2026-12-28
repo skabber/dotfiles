@@ -383,17 +383,17 @@
     "pond-interface": {
       "flake": false,
       "locked": {
-        "lastModified": 1796768736,
-        "narHash": "sha256-iJ+I+zQRmL4uZCagJ3d/SlE+x0V8iN53wS5kjbftkyQ=",
+        "lastModified": 1798061490,
+        "narHash": "sha256-XaBI53/ejHENLPnA2sidY3FaPHC/kAzu/GioNJCL6VE=",
         "owner": "bflycomputer",
         "repo": "pond-interface",
-        "rev": "7438954f7788082409d0ceb2b57d25d84a77cb7c",
+        "rev": "259c8bdf6525ef02fb39860ad6ade832765e3aad",
         "type": "github"
       },
       "original": {
         "owner": "bflycomputer",
         "repo": "pond-interface",
-        "rev": "7438954f7788082409d0ceb2b57d25d84a77cb7c",
+        "rev": "259c8bdf6525ef02fb39860ad6ade832765e3aad",
         "type": "github"
       }
     },

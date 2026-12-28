@@ -1,0 +1,261 @@
+diff --git a/lockscreen/frontend/system/Logind.h b/lockscreen/frontend/system/Logind.h
+index baad765..2984592 100644
+--- a/lockscreen/frontend/system/Logind.h
++++ b/lockscreen/frontend/system/Logind.h
+@@ -1,31 +1,40 @@
+ #pragma once
+ 
++#include <QDBusArgument>
+ #include <QDBusConnection>
+ #include <QDBusMessage>
+ #include <QDBusObjectPath>
+ #include <QDBusReply>
+ #include <QDBusUnixFileDescriptor>
++#include <QFileInfo>
+ #include <QObject>
+ #include <QtQml/qqmlregistration.h>
++#include <unistd.h>
+ 
+ class Logind : public QObject {
+     Q_OBJECT
+     QML_ELEMENT
+     Q_PROPERTY(bool sleepInhibited READ sleepInhibited WRITE setSleepInhibited NOTIFY sleepInhibitedChanged)
+     Q_PROPERTY(bool preparingForSleep READ preparingForSleep NOTIFY preparingForSleepChanged)
++    // An immurok daemon is installed. niri publishes the lock as the session's
++    // LockedHint, the daemon reads it and, when its sensor then matches, has
++    // logind unlock the session, which arrives as unlockRequested().
++    Q_PROPERTY(bool unlockAgent READ unlockAgent CONSTANT)
+ 
+ public:
+     explicit Logind(QObject *parent = nullptr) : QObject(parent) {
+         auto bus = QDBusConnection::systemBus();
+         bus.connect(service, managerPath, managerInterface, "PrepareForSleep", this, SLOT(prepareForSleep(bool)));
+-        auto call = QDBusMessage::createMethodCall(service, managerPath, managerInterface, "GetSession");
+-        call << QStringLiteral("auto");
+-        QDBusReply<QDBusObjectPath> session = bus.call(call);
+-        if (session.isValid())
+-            bus.connect(service, session.value().path(), "org.freedesktop.login1.Session", "Lock", this, SIGNAL(lockRequested()));
++        m_session = session();
++        if (isSession(m_session)) {
++            bus.connect(service, m_session.path(), sessionInterface, "Lock", this, SIGNAL(lockRequested()));
++            bus.connect(service, m_session.path(), sessionInterface, "Unlock", this, SIGNAL(unlockRequested()));
++        }
+     }
+     bool sleepInhibited() const { return m_inhibitor.isValid(); }
+     bool preparingForSleep() const { return m_preparingForSleep; }
++    // The socket stays whether or not the daemon is running.
++    bool unlockAgent() const { return QFileInfo::exists(QStringLiteral("/run/immurok/pam.sock")); }
+     void setSleepInhibited(bool inhibited) {
+         if (inhibited == sleepInhibited())
+             return;
+@@ -43,6 +52,7 @@ signals:
+     void sleepInhibitedChanged();
+     void preparingForSleepChanged();
+     void lockRequested();
++    void unlockRequested();
+ 
+ private slots:
+     void prepareForSleep(bool preparing) {
+@@ -51,9 +61,50 @@ private slots:
+     }
+ 
+ private:
++    // The session this process belongs to. "auto" answers only for a caller
++    // inside the session's cgroup, which a compositor started as a user unit
++    // is not (niri on NixOS): the display manager's id stands in, and after
++    // that the user's graphical session.
++    static QDBusObjectPath session() {
++        QDBusObjectPath path = getSession(QStringLiteral("auto"));
++        if (!isSession(path))
++            path = getSession(QString::fromLocal8Bit(qgetenv("XDG_SESSION_ID")));
++        if (isSession(path))
++            return path;
++        auto call = QDBusMessage::createMethodCall(service, QStringLiteral("/org/freedesktop/login1/user/_") + QString::number(getuid()), propertiesInterface, "Get");
++        call << QString(userInterface) << QStringLiteral("Display");
++        QDBusReply<QDBusVariant> reply = systemBus().call(call);
++        if (reply.isValid()) {
++            QString id;
++            QDBusArgument argument = reply.value().variant().value<QDBusArgument>();
++            argument.beginStructure();
++            argument >> id >> path;
++            argument.endStructure();
++        }
++        return path;
++    }
++    static QDBusObjectPath getSession(const QString &id) {
++        if (id.isEmpty())
++            return {};
++        auto call = QDBusMessage::createMethodCall(service, managerPath, managerInterface, "GetSession");
++        call << id;
++        QDBusReply<QDBusObjectPath> reply = systemBus().call(call);
++        return reply.isValid() ? reply.value() : QDBusObjectPath();
++    }
++    // A user with no graphical session has "/" for one.
++    static bool isSession(const QDBusObjectPath &path) {
++        const QString value = path.path();
++        return !value.isEmpty() && value != QLatin1String("/");
++    }
++    static QDBusConnection systemBus() { return QDBusConnection::systemBus(); }
++
+     static constexpr auto service = "org.freedesktop.login1";
+     static constexpr auto managerPath = "/org/freedesktop/login1";
+     static constexpr auto managerInterface = "org.freedesktop.login1.Manager";
++    static constexpr auto sessionInterface = "org.freedesktop.login1.Session";
++    static constexpr auto userInterface = "org.freedesktop.login1.User";
++    static constexpr auto propertiesInterface = "org.freedesktop.DBus.Properties";
+     QDBusUnixFileDescriptor m_inhibitor;
++    QDBusObjectPath m_session;
+     bool m_preparingForSleep = false;
+ };
+diff --git a/lockscreen/session/Session.qml b/lockscreen/session/Session.qml
+index 6a15aca..4b2246e 100644
+--- a/lockscreen/session/Session.qml
++++ b/lockscreen/session/Session.qml
+@@ -1,9 +1,12 @@
+ pragma ComponentBehavior: Bound
+ import QtQuick
++import QtCore
+ import Quickshell
++import Quickshell.Io
+ import Quickshell.Wayland
+ import "." as Session
+ import "../frontend" as Frontend
++import Pond.System
+ 
+ Item {
+     id: root
+@@ -13,6 +16,13 @@ Item {
+     property bool wifiConnected: false
+     property bool hour24: false
+     property list<string> presentationOutputs: []
++    // immurok (services.immurok): a BLE sensor whose daemon answers a touch
++    // while the session is locked by having logind unlock the session. Read at
++    // every lock, so the switch in Settings applies to the next one.
++    readonly property bool immurokUnlock: {
++        try { return JSON.parse(immurokConfig.text()).unlock !== false; }
++        catch (e) { return true; }
++    }
+     readonly property bool secure: lockSession.secure
+     function holdsLock() { return lockSession.locked; }
+     readonly property bool configuredOutputPresent: Quickshell.screens.some(screen => presentationOutputs.includes(screen.name))
+@@ -23,6 +33,23 @@ Item {
+         return !configuredOutputPresent || presentationOutputs.includes(screen.name);
+     }
+ 
++    FileView {
++        id: immurokConfig
++        path: StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/pond-interface/immurok.json"
++        blockLoading: true
++        printErrors: false
++    }
++
++    // immurok's daemon unlocks through logind: when its sensor matches while
++    // niri has the session's LockedHint set, it has logind unlock the
++    // session, which is this signal. Nothing sets that request apart from any
++    // other process of the user's asking logind the same, so the signal is a
++    // match only where such an agent is installed.
++    Logind {
++        id: logind
++        onUnlockRequested: if (logind.unlockAgent && root.immurokUnlock && lockSession.locked)
++            auth.fingerprintMatched()
++    }
+     Authentication { id: auth }
+     Session.Transition {
+         id: handoff
+@@ -38,7 +65,8 @@ Item {
+         id: ui
+         powerBackend: root.powerBackend
+         inputBlocked: !auth.pamReady
+-        fingerprintAvailable: auth.fingerprintAvailable
++        // The grid arms its touch glyph for immurok as it does for a reader.
++        fingerprintAvailable: auth.fingerprintAvailable || (logind.unlockAgent && root.immurokUnlock)
+     }
+     SessionController {
+         id: flow
+diff --git a/lockscreen/session/SessionController.qml b/lockscreen/session/SessionController.qml
+index b34342c..05972b0 100644
+--- a/lockscreen/session/SessionController.qml
++++ b/lockscreen/session/SessionController.qml
+@@ -1,4 +1,5 @@
+ import QtQuick
++import Quickshell
+ 
+ Item {
+     id: root
+@@ -89,6 +90,9 @@ Item {
+                 root.approve();
+         }
+         function onFingerprintMatched() {
++            // A finger is not input, so the displays the idle fade turned off
++            // would stay dark through the unlock.
++            Quickshell.execDetached(["niri", "msg", "action", "power-on-monitors"]);
+             if (root.phase === "editing")
+                 root.frontend.controller.beginAuthentication(root.frontend.currentText.length);
+             else if (root.phase !== "authenticating")
+diff --git a/shell/settings/system/Lock.qml b/shell/settings/system/Lock.qml
+index 61ff026..6150aa6 100644
+--- a/shell/settings/system/Lock.qml
++++ b/shell/settings/system/Lock.qml
+@@ -4,6 +4,7 @@ import "." as System
+ import ".." as Settings
+ import "../../battery" as Battery
+ import "../.." as Shell
++import Pond.System
+ 
+ Settings.Modal {
+   id: root
+@@ -45,7 +46,18 @@ Settings.Modal {
+         onClicked: root.openDropdown(modelData.key, field)
+       }
+     }
++    Settings.Field {
++      objectName: "lockImmurok"
++      visible: logind.unlockAgent
++      width: fields.width; toggle: true
++      title: "Unlock with immurok"
++      checked: System.Unlock.immurok
++      opacity: root.dropdownField ? 0.3 : 1
++      enabled: !root.dropdownField
++      onToggled: checked => System.Unlock.setImmurok(checked)
++    }
+   }
++  Logind { id: logind }
+   overlay: [
+     Settings.Switcher {
+       objectName: "lockPower"
+diff --git a/shell/settings/system/Unlock.qml b/shell/settings/system/Unlock.qml
+new file mode 100644
+index 0000000..fe97b82
+--- /dev/null
++++ b/shell/settings/system/Unlock.qml
+@@ -0,0 +1,30 @@
++pragma Singleton
++import QtQuick
++import QtCore
++import Quickshell
++import Quickshell.Io
++
++Singleton {
++  id: root
++  // immurok's daemon unlocks the session from a touch wherever it is
++  // installed; this is the user's switch for that alone, apart from the
++  // sudo and polkit prompts it also answers.
++  property bool immurok: true
++
++  function setImmurok(enabled) {
++    immurok = enabled;
++    file.setText(JSON.stringify({immurok: immurok}) + "\n");
++  }
++
++  FileView {
++    id: file
++    path: StandardPaths.writableLocation(StandardPaths.ConfigLocation) + "/pond-interface/immurok.json"
++    printErrors: false
++    watchChanges: true
++    onFileChanged: reload()
++    onLoaded: {
++      try { root.immurok = JSON.parse(text()).immurok !== false; }
++      catch (e) { console.warn("immurok unlock:", e); }
++    }
++  }
++}

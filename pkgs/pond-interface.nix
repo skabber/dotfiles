@@ -41,6 +41,7 @@
   gnugrep,
   glib,
   libxkbcommon,
+  fprintd,
 }:
 
 let
@@ -67,20 +68,27 @@ let
     bash
     glib
     glibc.getent
+    fprintd
   ];
 in
 stdenv.mkDerivation {
   pname = "pond-interface";
-  version = "unstable-2026-12-08";
+  version = "unstable-2026-12-23";
   src = pond-interface;
 
-  # Touch-to-unlock: upstream has no fingerprint support, so the patch adds a
-  # fprintd client to Pond.System that claims the reader while the lock is held,
-  # a fingerprint entry into the lock screen's auth flow, a "Unlock with
-  # fingerprint" toggle (System → Lock & sleep) and the reader's status line
-  # under the lock grid. pam_fprintd cannot do this: its verify window only
-  # opens after a password was submitted.
-  patches = [ ./pond-interface-fingerprint.patch ];
+  # Touch-to-unlock with immurok (services.immurok), for hosts with no reader.
+  # Upstream's fingerprint unlock ships as is: a second PamContext over
+  # lockscreen/session/pam.d/fingerprint (pam_fprintd, one try, no timeout)
+  # that starts as soon as the lock is held, the reader found through
+  # fprintd-list and prints enrolled in Settings → System → Password &
+  # Fingerprints. immurok's daemon offers a locker neither PAM nor a socket;
+  # its contract is logind's — on a touch while the session's LockedHint is
+  # set it has logind unlock the session — so the patch teaches Logind the
+  # session's Unlock signal (and a session lookup that works under NixOS),
+  # takes it as a match and adds the "Unlock with immurok" switch. A match
+  # powers the displays on too: niri wakes them for input only, and a finger
+  # is none, so upstream's own path needs it as much.
+  patches = [ ./pond-interface-immurok.patch ];
 
   nativeBuildInputs = [
     cmake
@@ -126,10 +134,10 @@ stdenv.mkDerivation {
       --replace-fail '"Open Terminal: Kitty" { spawn "kitty"; }' '"Open Terminal: Ghostty" { spawn "ghostty"; }'
     substituteInPlace config/niri/cfg/rules.kdl \
       --replace-fail 'app-id="kitty"' 'app-id="com.mitchellh.ghostty"'
-    # Pond disables saving screenshots to disk (clipboard + sidebar preview
-    # only); restore niri's default, where the grim binds on Hyprland save too.
+    # Pond names screenshot files by a 12-hour clock; keep niri's default, the
+    # format the grim binds on Hyprland save under.
     substituteInPlace config/niri/cfg/misc.kdl \
-      --replace-fail 'screenshot-path null' 'screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"'
+      --replace-fail 'screenshot-path "~/Pictures/Screenshots/Screenshot %Y-%m-%d %-I.%M.%S %p.png"' 'screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"'
     substituteInPlace shell/settings/system/control.py \
       --replace-fail '/usr/share/X11/xkb/rules/' '${xkeyboard_config}/share/X11/xkb/rules/' \
       --replace-fail '/usr/share/zoneinfo/zone.tab' '${tzdata}/share/zoneinfo/zone.tab'
@@ -146,6 +154,9 @@ stdenv.mkDerivation {
 include "./local.kdl" optional=true'
     substituteInPlace plymouth/pond.plymouth \
       --replace-fail '/usr/share/plymouth/themes/pond' "$out/share/plymouth/themes/pond"
+    # libpam finds a bare module name in its own module dir only.
+    substituteInPlace lockscreen/session/pam.d/fingerprint \
+      --replace-fail 'pam_fprintd.so' '${fprintd}/lib/security/pam_fprintd.so'
 
     # Upstream invokes quickshell as `qs`; route every call through pond-qs so
     # the QML import path and helper PATH are always in place.
@@ -187,6 +198,10 @@ include "./local.kdl" optional=true'
       -exec install -Dm644 '{}' "$out/share/pond-interface/{}" \;
     install -Dm644 lockscreen/greeter/metadata.desktop lockscreen/greeter/niri.kdl -t "$out/share/pond-interface/lockscreen/greeter"
     install -Dm755 lockscreen/greeter/compositor -t "$out/share/pond-interface/lockscreen/greeter"
+    # The lock screen's own PAM services. Quickshell resolves a PamContext's
+    # relative configDirectory against the QML file's directory.
+    install -Dm644 lockscreen/session/pam.d/fingerprint lockscreen/session/pam.d/other \
+      -t "$out/share/pond-interface/lockscreen/session/pam.d"
 
     install -Dm755 wallpaper/control.py -t "$out/share/pond-interface/wallpaper"
     install -Dm644 wallpaper/catalog.json -t "$out/share/pond-interface/wallpaper"

@@ -217,10 +217,13 @@ in
 
       environment.etc."xdg/quickshell/pond-shell".source = "${cfg.package}/share/pond-interface/shell";
 
-      # The lock screen authenticates through this service (POND_PAM_SERVICE,
-      # set by pond-qs). Password only, like hyprlock above. A fingerprint
-      # skips it: the reader through fprintd, immurok through logind's Unlock
-      # signal (pkgs/pond-interface-fingerprint.patch).
+      # The lock screen's password prompt authenticates through this service
+      # (POND_PAM_SERVICE, set by pond-qs), password only like hyprlock above.
+      # A fingerprint runs beside it, not through it: the lock screen starts
+      # its own PAM service for the reader, which pam_fprintd here would fight
+      # for the claim (NixOS defaults fprintAuth to services.fprintd.enablePam),
+      # and immurok arrives as logind's Unlock signal instead
+      # (pkgs/pond-interface-immurok.patch).
       security.pam.services.pond-lock = {
         fprintAuth = false;
       };

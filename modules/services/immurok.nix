@@ -15,7 +15,9 @@
 #   /var/lib/immurok, sockets in /run/immurok), matching upstream.
 # - Screen-unlock needs the locker to set logind's LockedHint (GNOME does;
 #   niri does for Pond) and honor `loginctl unlock-session`, which Pond's
-#   lock screen does through pkgs/pond-interface-fingerprint.patch.
+#   lock screen does through pkgs/pond-interface-immurok.patch; its
+#   System → Lock & sleep → "Unlock with immurok" switch turns that off
+#   without touching the PAM prompts.
 # - Device setup: launch `immurok-gui` (or `immurok-cli tui`) once and follow
 #   the wizard; pairing data survives rebuilds.
 

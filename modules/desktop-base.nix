@@ -117,13 +117,13 @@ in
     ''
   );
 
-  # fprintd keeps the reader marked open when a close is caught by the suspend
-  # (the Goodix driver's USB transaction never completes, and libfprint only
-  # clears the flag once a close finishes), after which every Claim fails with
-  # "The device has already been opened" until the daemon restarts: Pond's lock
-  # screen gives up with "Fingerprint reader unavailable". Stop it before
-  # sleeping; D-Bus starts a fresh one on the next use. Pond's lock screen does
-  # its own part and no longer cancels or closes across a suspend.
+  # A verify cut off by a suspend can leave the reader marked open (the
+  # Goodix driver's close is a USB transaction that never completes, and
+  # libfprint only clears the flag once a close finishes), after which every
+  # verify fails with "The device has already been opened" until the daemon
+  # restarts, and Pond's lock screen would keep retrying it in vain after the
+  # resume. Stop fprintd before sleeping; D-Bus starts a fresh one on the
+  # next use, which the lock screen's retry after resume runs into.
   systemd.services.fprintd = lib.mkIf config.services.fprintd.enable {
     unitConfig = {
       Conflicts = [ "sleep.target" ];
