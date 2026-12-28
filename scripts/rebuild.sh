@@ -35,11 +35,11 @@ fi
 # so a single ROCm kernel build (rocblas/miopen) OOMs regardless of --max-jobs.
 # Passed on the CLI because the running system's nix.conf cap only takes
 # effect after a successful rebuild. Override with CORES=/JOBS= env vars.
-CORES=${CORES:-8}
+# 32 on the 64-thread Threadrippers, 8 on the laptops.
+CORES=${CORES:-$(( $(nproc) >= 64 ? 32 : 8 ))}
 
 # Cap concurrent builds. Total parallel compile jobs ~= JOBS*CORES; on the
-# 64-core ripper this gives 4*8=32 (~half the machine), keeping peak RAM
-# bounded while leaving big ROCm builds 8 cores to work with.
+# 64-thread ripper this gives 2*32 (the whole machine).
 JOBS=${JOBS:-$(( $(nproc) / CORES / 2 ))}
 [ "$JOBS" -gt 4 ] && JOBS=4
 [ "$JOBS" -lt 2 ] && JOBS=2
@@ -106,7 +106,9 @@ esac
 # After --upgrade the lock is restored to its pre-upgrade state before
 # aborting. (typescript-language-server used to be gated here too, until the
 # LSPs moved out of the system closure into per-project devshells.)
-GATE_PKGS_ALWAYS=""
+# devenv builds its own pinned Nix fork from source, so Hydra has to rebuild
+# it whenever a dependency moves (libgit2 2.0 broke it for days in Dec 2026).
+GATE_PKGS_ALWAYS="devenv"
 GATE_PKGS_ROCM="rocblas hipblas hipblaslt"
 check_cache_gate() {
   local target="${HOST:-$DEFAULT_HOST}"
