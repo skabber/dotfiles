@@ -136,21 +136,161 @@
 
   # The lid ACPI device on this unit is dead (never reports state or events),
   # so a bag wake cannot be detected from lid state. Instead: after resume,
-  # watch /dev/input/event* — on battery with no input at all, go back to sleep.
+  # watch all real input devices via select() and session LockedHint — on
+  # battery with no input or unlock within 35s, go back to sleep.
   systemd.services.resuspend-if-untouched =
     let
-      script = pkgs.writeShellScript "resuspend-if-untouched" ''
-        set -euo pipefail
-        if ${pkgs.systemd}/bin/systemd-ac-power; then exit 0; fi
-        # settle: the wake path itself may emit spurious input events
-        ${pkgs.coreutils}/bin/sleep 5
-        # timeout kills cat at 30s (exit 124); with pipefail that would
-        # abort the script before the suspend decision — force success
-        activity=$(${pkgs.coreutils}/bin/timeout 30 ${pkgs.coreutils}/bin/cat /dev/input/event* 2>/dev/null | ${pkgs.coreutils}/bin/wc -c || true)
-        if [ "$activity" -eq 0 ]; then
-          echo "no input within 35s of wake on battery, suspending again"
-          ${pkgs.systemd}/bin/systemctl suspend
-        fi
+      script = pkgs.writeScript "resuspend-if-untouched" ''
+        #!${pkgs.python3}/bin/python3
+        import glob
+        import json
+        import os
+        import select
+        import struct
+        import subprocess
+        import sys
+        import time
+
+        SYSTEMD_AC_POWER = "${pkgs.systemd}/bin/systemd-ac-power"
+        LOGINCTL = "${pkgs.systemd}/bin/loginctl"
+        SYSTEMCTL = "${pkgs.systemd}/bin/systemctl"
+        EVENT_STRUCT = struct.Struct("llHHi")
+        INPUT_EV_MASK = 0x0E
+
+
+        def on_ac():
+            return subprocess.run([SYSTEMD_AC_POWER], check=False).returncode == 0
+
+
+        def any_graphical_session_locked():
+            res = subprocess.run(
+                [LOGINCTL, "list-sessions", "--json=short"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                return False
+            try:
+                sessions = json.loads(res.stdout)
+            except json.JSONDecodeError:
+                return False
+            for s in sessions:
+                if s.get("class") != "user":
+                    continue
+                sid = s.get("session")
+                if not sid:
+                    continue
+                show = subprocess.run(
+                    [LOGINCTL, "show-session", str(sid), "-p", "Active", "-p", "Type", "-p", "LockedHint"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                props = dict(line.split("=", 1) for line in show.stdout.splitlines() if "=" in line)
+                if (
+                    props.get("Active") == "yes"
+                    and props.get("Type") in ("wayland", "x11")
+                    and props.get("LockedHint") == "yes"
+                ):
+                    return True
+            return False
+
+
+        def list_input_devices():
+            paths = []
+            for sys_ev in sorted(glob.glob("/sys/class/input/event*")):
+                name = os.path.basename(sys_ev)
+                dev_link = os.path.join(sys_ev, "device")
+                try:
+                    real = os.path.realpath(dev_link)
+                    if real.startswith("/sys/devices/virtual/input/"):
+                        continue
+                    with open(os.path.join(dev_link, "capabilities", "ev"), "r") as f:
+                        ev_bits = int(f.read().strip().split()[-1], 16)
+                    if not (ev_bits & INPUT_EV_MASK):
+                        continue
+                except (OSError, ValueError, IndexError):
+                    continue
+                dev_path = os.path.join("/dev/input", name)
+                if os.path.exists(dev_path):
+                    paths.append(dev_path)
+            return paths
+
+
+        def main():
+            if on_ac():
+                return 0
+            locked_at_wake = any_graphical_session_locked()
+            time.sleep(5)
+            if on_ac():
+                return 0
+            if locked_at_wake and not any_graphical_session_locked():
+                print("session unlocked after wake, staying awake", flush=True)
+                return 0
+
+            fds = {}
+            opened = set()
+
+            def sync_devices():
+                for path in list_input_devices():
+                    if path in opened:
+                        continue
+                    try:
+                        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                    except OSError:
+                        continue
+                    fds[fd] = path
+                    opened.add(path)
+
+            try:
+                sync_devices()
+                deadline = time.monotonic() + 30
+                while True:
+                    if on_ac():
+                        return 0
+                    if locked_at_wake and not any_graphical_session_locked():
+                        print("session unlocked, staying awake", flush=True)
+                        return 0
+                    sync_devices()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    readable, _, _ = select.select(list(fds), [], [], min(1.0, remaining))
+                    for fd in readable:
+                        try:
+                            data = os.read(fd, EVENT_STRUCT.size * 64)
+                        except BlockingIOError:
+                            continue
+                        except OSError:
+                            opened.discard(fds.pop(fd, None))
+                            os.close(fd)
+                            continue
+                        if not data:
+                            opened.discard(fds.pop(fd, None))
+                            os.close(fd)
+                            continue
+                        for offset in range(0, len(data) - EVENT_STRUCT.size + 1, EVENT_STRUCT.size):
+                            _, _, ev_type, _, _ = EVENT_STRUCT.unpack_from(data, offset)
+                            if ev_type in (1, 2, 3):
+                                print(f"input activity on {fds[fd]}, staying awake", flush=True)
+                                return 0
+            finally:
+                for fd in list(fds):
+                    os.close(fd)
+
+            if on_ac():
+                return 0
+            if locked_at_wake and not any_graphical_session_locked():
+                print("session unlocked, staying awake", flush=True)
+                return 0
+
+            print("no input within 35s of wake on battery, suspending again", flush=True)
+            subprocess.run([SYSTEMCTL, "suspend"], check=False)
+            return 0
+
+
+        sys.exit(main())
       '';
     in
     {
