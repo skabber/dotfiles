@@ -126,11 +126,14 @@ let
   # untouched. Also drop kineto's own -Werror (appended after
   # CMAKE_CXX_FLAGS, so it beats nixpkgs' -Wno-error) — cheap insurance
   # across the 3300-file build. Remove when nixpkgs builds ROCm torch
-  # against the GCC 16.2 stdenv.
+  # against the GCC 16.2 stdenv. ROCm torch only: retagging the CPU torch
+  # (paperless-ngx → sentence-transformers → torchaudio on `nixos`) drops
+  # that whole chain from the binary cache, and the from-source torchaudio
+  # segfaults at interpreter teardown inside the build sandbox.
   torchGcc16KinetoOverlay = _final: prev: {
     pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
       (_pyFinal: pyPrev: {
-        torch = pyPrev.torch.overrideAttrs (old: {
+        torch = if pyPrev.torch.rocmSupport then pyPrev.torch.overrideAttrs (old: {
           postPatch = (old.postPatch or "") + ''
             # Undef at line 1 of every source file: hipify-clang prepends
             # #include <hip/hip_runtime.h> to each hipified file, so the
@@ -161,7 +164,7 @@ let
             substituteInPlace third_party/kineto/libkineto/CMakeLists.txt \
               --replace-fail " -Wall -Wextra -pedantic -Werror" " -Wall -Wextra -pedantic"
           '';
-        });
+        }) else pyPrev.torch;
       })
     ];
   };
