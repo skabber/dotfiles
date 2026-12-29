@@ -97,6 +97,7 @@ All under `modules/services/`, each with `enable` and configuration options:
 - **sunshine** — Remote desktop streaming
 - **retroarch** — Emulation platform with pre-configured cores
 - **proton-drive** — rclone-based Proton Drive FUSE mount (template)
+- **inkread** — InkReader web reader: a JVM service over the repo's shared sync rules (`pkgs/inkread-server.nix` pins the CI artefact), loopback + Tailscale Serve :8449, Google Drive sign-in in the browser
 
 ## Home Manager
 
@@ -169,6 +170,7 @@ All services are exposed via **Tailscale Serve** for zero-config HTTPS:
 | 8000 | WhisperX transcription |
 | 8182 | Playwright MCP |
 | 8443 | OpenClaw gateway |
+| 8449 | InkReader web reader (off until its CI artefact is published) |
 | 8444 | IronClaw |
 | 8880 | Kokoro TTS |
 | 9000 | RustFS (S3 API) |

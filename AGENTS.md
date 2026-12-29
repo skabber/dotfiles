@@ -52,7 +52,7 @@ home/<hostname>.nix    # host-specific user packages
 4. Service modules from `../../modules/services/`
 
 ### Services on `nixos` (server host)
-Docker Compose: Gitea Actions runner, Kokoro FastAPI TTS. NixOS services: Gitea, Wallabag, Syncthing, Ollama, MOSS-Transcribe-Diarize (vLLM), Nemotron diarization, Defuddle, FreeToken. External via Tailscale Serve at `nixos.tail69fe1.ts.net`.
+Docker Compose: Gitea Actions runner, Kokoro FastAPI TTS. NixOS services: Gitea, Wallabag, Syncthing, Ollama, MOSS-Transcribe-Diarize (vLLM), Nemotron diarization, Defuddle, FreeToken, InkReader web reader (`services.inkread`, off until its CI artefact has a hash). External via Tailscale Serve at `nixos.tail69fe1.ts.net`.
 
 ### Services on `nixos-ripper`
 Ollama, MOSS-Transcribe-Diarize (ROCm, on demand), speaker-diarize (CPU, port 7862), Jellyfin, Roon, Sunshine, service-panel. External via Tailscale Serve at `nixos-ripper.tail69fe1.ts.net`.

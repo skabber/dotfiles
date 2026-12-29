@@ -38,6 +38,7 @@
     ../../modules/services/openhands.nix
     ../../modules/services/grayboard.nix
     ../../modules/services/tsidp.nix
+    ../../modules/services/inkread.nix
   ];
 
   # Hostname
@@ -307,6 +308,8 @@
       "tailscale-serve-gitea-mcp.service"
       "backrest.service"
       "tailscale-serve-backrest.service"
+      "inkread.service"
+      "tailscale-serve-inkread.service"
     ];
   };
 
@@ -439,6 +442,18 @@
   tsidp = {
     enable = true;
     authKeyFile = "/home/jay/.secrets/tsidp.env";
+  };
+
+  # inkread: the InkReader web reader (InkReader/WEB-PLAN.md), loopback + Tailscale Serve
+  # :8449. Off until CI has published InkReader-server-latest.zip to the repo's rolling
+  # `latest` release and its hash is in pkgs/inkread-server.nix; then set enable = true.
+  # First run signs in to Google Drive at https://nixos.tail69fe1.ts.net:8449/ (the console
+  # needs a Web-application OAuth client with the redirect URI the page shows).
+  services.inkread = {
+    enable = false;
+    domain = "nixos.tail69fe1.ts.net";
+    port = 18090;
+    servePort = 8449;
   };
 
   show-friends-preview = {
